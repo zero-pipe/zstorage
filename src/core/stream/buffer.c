@@ -165,7 +165,6 @@ zn_err_t zcs_vod_buffer_write(zcs_vod_buffer *fifo, const zcs_frame *frame)
 {
     vod_slot *s;
     uint64_t seq;
-    size_t oldest;
 
     if (!fifo || !frame || !frame->data || frame->size == 0) {
         return ZN_ERR_INVALID;
@@ -200,13 +199,6 @@ zn_err_t zcs_vod_buffer_write(zcs_vod_buffer *fifo, const zcs_frame *frame)
     s->keyframe = frame->keyframe;
     s->config_frame = frame->config_frame;
 
-    oldest = (fifo->write_seq > fifo->cap) ? (fifo->write_seq - fifo->cap) : 0;
-    if (oldest > 0) {
-        vod_slot *drop = &fifo->slots[oldest % fifo->cap];
-        if (drop->data && oldest + fifo->cap <= fifo->write_seq) {
-            slot_clear(drop);
-        }
-    }
     zb_mutex_unlock(fifo->mtx);
     return ZN_OK;
 }

@@ -259,6 +259,13 @@ static int64_t flush_expired_timers(zn_poller *p, uint64_t now_ms)
     /* 阶段二（锁外）：执行回调。回调可能取业务锁（如 HLS 的 rec->mu）、也可能
      * 再次注册/取消定时器；放在 timer_mtx 之外是避免跨线程 ABBA 死锁的关键。 */
     for (i = 0; i < n; ++i) {
+        /* 已取消的定时器不得再回调：cancel 可能发生在本轮摘链之后（同一线程里由
+         * 另一个回调触发），此时对象已被调用方判定"不会再触发"并释放了 user 数据，
+         * 继续回调就是对已释放内存的访问（表现为 ntdll 里 c0000005 / feeefeee）。 */
+        if (due[i]->cancelled) {
+            next_ms[i] = 0;
+            continue;
+        }
         next_ms[i] = due[i]->cb ? due[i]->cb(due[i]->user) : 0;
     }
 

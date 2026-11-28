@@ -40,6 +40,7 @@ typedef struct zs_slot_ctx {
     uint64_t first_kf_ms;
     uint64_t last_kf_ms;
     uint64_t next_idx_utc; /* 下一个关键帧时间（用于给样本打 key 标志） */
+    uint32_t first_kf_ts; /* 首关键帧在帧时间戳域（33 位 90k -> ms）里的位置 */
 
     int has_video;
     int has_audio;
@@ -128,12 +129,32 @@ static void zs_demux_try_video_config(zs_slot_ctx *c, const uint8_t *data, size_
  * duration / drop_until_sync、RTP 锚点、播放器进度条全部用段内相对毫秒。
  * 不在这里归一化，任何非 0 seek 都会把 reader 跳到约 1.6e7 ms 之外的位置，
  * fifo 永远填不进目标帧，出站泵就一直 lag 满 + peek 失败刷日志。 */
+#define ZS_TS_WRAP_MS 95443717u /* 2^33 / 90k：PES 33 位时间戳的毫秒回绕周期 */
+
+/* PS 帧时间戳是 33 位 90kHz，解出来除 90 得到毫秒，所以它的刻度是 utc_ms 截断
+ * 到 26.5 小时周期，和索引里的 64 位 UTC 不是同一条刻度。直接把两者相减会得到
+ * 负数并全部钳成 0（表现为 RTP 时间戳恒定、播放不前进），必须先换算到同一域。 */
+static uint32_t zs_utc_to_ts_domain(uint64_t utc_ms)
+{
+    uint64_t ticks = utc_ms * 90000u / 1000u;
+    return (uint32_t)((ticks & 0x1FFFFFFFFull) / 90u);
+}
+
 static uint32_t zs_demux_rel_ms(zs_slot_ctx *c, uint32_t ts_ms)
 {
+    int64_t diff;
+
     if (!c || ts_ms == 0) {
         return 0;
     }
-    return ts_ms > c->first_kf_ms ? ts_ms - (uint32_t)c->first_kf_ms : 0;
+    diff = (int64_t)ts_ms - (int64_t)c->first_kf_ts;
+    if (diff < -2000) {
+        diff += (int64_t)ZS_TS_WRAP_MS;
+    }
+    if (diff < 0) {
+        diff = 0;
+    }
+    return (uint32_t)diff;
 }
 
 static void zs_demux_on_frame(const zcs_frame *frame, void *user)
@@ -316,6 +337,7 @@ static zn_err_t zs_demux_open(void *ctx, const char *path)
         return ZN_ERR_INVALID;
     }
     c->first_kf_ms = first.utc_ms;
+    c->first_kf_ts = zs_utc_to_ts_domain(first.utc_ms);
     c->last_kf_ms = last.utc_ms;
     c->data_end = zs_slot_write_offset(c->slot);
     c->read_off = zs_slot_data_start(c->slot);

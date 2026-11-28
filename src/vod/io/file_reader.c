@@ -23,6 +23,8 @@
 #include "zcs/util/buf_pool.h"
 #include "zn/util/log.h"
 #include "zn/util/timer.h"
+#include "zn/poller/poller.h"
+#include "zn/platform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,6 +97,7 @@ struct zcs_vod_file_reader {
     int have_audio_cfg;
     int drop_until_sync;
     int pump_hold;
+    int closing;
     zcs_vod_flv_index *flv_index;
 };
 
@@ -932,7 +935,7 @@ static int mp4_pump(zcs_vod_file_reader *r)
 static void mp4_tick(void *user)
 {
     zcs_vod_file_reader *r = (zcs_vod_file_reader *)user;
-    if (!r || r->pump_hold) {
+    if (!r || r->pump_hold || r->closing) {
         return;
     }
     (void)mp4_pump(r);
@@ -1206,17 +1209,62 @@ void zcs_vod_file_reader_bind_poller_lite(zcs_vod_file_reader *r, zn_poller *pol
     mp4_bind_poller(r, poller, MP4_SEEK_PREFILL_MAX);
 }
 
+typedef struct reader_close_gate {
+    volatile long done;
+} reader_close_gate;
+
+static void reader_close_gate_open(void *user)
+{
+    reader_close_gate *g = (reader_close_gate *)user;
+
+    if (g) {
+        g->done = 1;
+    }
+}
+
+/* mp4_tick 跑在 poller 线程，zn_timer_stop 只保证不再重挂，不会等待已经在跑的
+ * 那一轮 mp4_pump。跨线程直接释放 reader 会让它在回调里访问已释放的 fifo
+ * （表现为 ntdll 里 c0000005 / feeefeee 堆填充）。投递一个空任务并在 poller
+ * 线程上等它执行完，等价于在该线程加一道屏障：返回后本 reader 不可能还有回调
+ * 在跑。同步等待有上限，超时宁可漏掉这次闸门对象也不留悬空指针。 */
+static void reader_wait_poller_idle(zcs_vod_file_reader *r)
+{
+    reader_close_gate *g;
+    int spin;
+
+    if (!r || !r->poller || !zn_poller_is_running(r->poller) ||
+        zn_poller_is_current_thread(r->poller)) {
+        return;
+    }
+    g = (reader_close_gate *)calloc(1, sizeof(*g));
+    if (!g) {
+        return;
+    }
+    if (zn_poller_async(r->poller, reader_close_gate_open, g, 0) != ZN_OK) {
+        free(g);
+        return;
+    }
+    for (spin = 0; spin < 500 && !g->done; ++spin) {
+        zn_sleep_ms(1);
+    }
+    if (g->done) {
+        free(g);
+    }
+}
+
 void zcs_vod_file_reader_close(zcs_vod_file_reader *r)
 {
     if (!r) {
         return;
     }
+    r->closing = 1;
     /* 先停定时器与暂存，再释放缓冲与 demux：定时器停之前可能刚在别的线程跑过
      * 一轮 pump，停掉后本函数独占资源，顺序上安全。 */
     if (r->timer) {
         zn_timer_stop(r->timer);
         r->timer = NULL;
     }
+    reader_wait_poller_idle(r);
     pending_clear(&r->pending);
     zcs_buf_pool_slot_clear(&r->scratch, &r->scratch_cap);
     free(r->annexb_buf);

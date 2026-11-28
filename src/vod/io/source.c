@@ -536,6 +536,17 @@ zcs_media_source *zcs_vod_source_open_vhost(const char *vhost, const char *app,
         return NULL;
     }
 
+    /* 幂等：register_vod_ex 会复用同名节点，若该源已经开过 reader 就直接返回。
+     * 再建一个 reader 会让两路 reader 共用 src->vod_buffer，后者覆盖
+     * publisher_ctx，前者变成没人关闭的孤儿——源停止、缓冲区销毁之后它的
+     * 定时器仍在回泵，直接踩已释放内存（ntdll c0000005）。 */
+    zcs_media_source_registry_lock();
+    if (src->publisher_ctx) {
+        zcs_media_source_registry_unlock();
+        return src;
+    }
+    zcs_media_source_registry_unlock();
+
     memset(&opts, 0, sizeof(opts));
     opts.file_path = path;
     opts.app = app;
@@ -551,8 +562,17 @@ zcs_media_source *zcs_vod_source_open_vhost(const char *vhost, const char *app,
         return NULL;
     }
 
+    /* 打开文件期间可能有别的线程抢先开好，这里再确认一次，输的一方只关自己的
+     * reader，绝不覆盖共享的 publisher_ctx。 */
+    zcs_media_source_registry_lock();
+    if (src->publisher_ctx) {
+        zcs_media_source_registry_unlock();
+        zcs_vod_reader_close(reader);
+        return src;
+    }
     src->publisher_ctx = reader;
-    zcs_media_source_set_publisher(src, reader, NULL);
+    src->publisher_kick = NULL;
+    zcs_media_source_registry_unlock();
     zcs_media_event_publish(src, ZCS_ORIGIN_MP4_VOD);
     zcs_vod_reader_bind_poller(reader, poller);
     zn_info("vod: started %s -> vhost=%s %s/%s", path, src->vhost, app, norm_stream);
