@@ -47,7 +47,7 @@ cmake --build build --config Release
 | `/index/api/zstorage/playback/start` | 定位到片段并注册 VOD 源，返回 RTSP 流名；`start` 为段内相对毫秒 |
 | `/index/api/zstorage/playback/stop` | 停止回放源 |
 
-拖动进度条：先 `playback/stop`，再带新的 `start` 调 `playback/start`，不提供运行中 seek。
+拖动进度条：先 `playback/stop`，再带新的 `start` 调 `playback/start`，不提供运行中 seek。RTSP 客户端只需打开返回的 URL 即从 `start` 起播（首个 PLAY 无 `Range`/`npt=0` 时采用该偏移；显式 `npt>0` 以客户端为准），FLV/HTTP 由共享 publisher 直接生效。
 
 ## 回放链路
 
