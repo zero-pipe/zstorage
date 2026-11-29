@@ -354,6 +354,85 @@ static int test_config_bridge(void)
     return 0;
 }
 
+/*
+ * 切槽发生在关键帧，上一槽最后一个 GOP 的尾部（关键帧之后到切槽前的非关键帧）
+ * 已经写进数据区。回归点：封口时 seg_end 必须推进到这一截尾巴的真实末帧，
+ * 否则相邻段之间出现 ≈GOP 长度的空洞，且按时间窗口查询会漏掉这段。
+ */
+static int test_writer_tail_end(void)
+{
+    zs_pool *p;
+    zs_pool_opts po = pool_opts(run_dir("tail"), SLOT_BYTES * 8ULL, 7);
+    zs_writer_opts wo;
+    zs_writer *w;
+    uint8_t pack[2048];
+    size_t pl;
+    uint64_t t0 = 1700000000000ULL;
+    uint32_t ids[8];
+    uint32_t n;
+    uint32_t i;
+    int found = 0;
+
+    p = zs_pool_open(&po);
+    CHECK(p != NULL);
+    memset(&wo, 0, sizeof(wo));
+    wo.pool = p;
+    wo.channel_id = 55;
+    wo.stream = "live/1001_0009";
+    wo.flush_bytes = 4096;
+    wo.flush_ms = 1000;
+    wo.slot_max_ms = 1000;
+    wo.slot_seal_margin = 64 * 1024;
+    w = zs_writer_create(&wo);
+    CHECK(w != NULL);
+
+    pl = make_ps_pack(pack, 600, 'T');
+    /* 关键帧 t0；非关键帧 t0+500 / t0+1000；关键帧 t0+1500 处触发切槽。
+     * 期望：第一槽 [t0, t0+1000]（末帧而非最后关键帧），第二槽从 t0+1500 起。 */
+    zs_writer_begin_frame(w, 1, 0, (int64_t)t0, t0);
+    CHECK(zs_writer_push(w, pack, pl, t0) == 0);
+    zs_writer_begin_frame(w, 0, 90000, (int64_t)(t0 + 500), t0 + 500);
+    CHECK(zs_writer_push(w, pack, pl, t0 + 500) == 0);
+    zs_writer_begin_frame(w, 0, 180000, (int64_t)(t0 + 1000), t0 + 1000);
+    CHECK(zs_writer_push(w, pack, pl, t0 + 1000) == 0);
+    zs_writer_begin_frame(w, 1, 270000, (int64_t)(t0 + 1500), t0 + 1500);
+    CHECK(zs_writer_push(w, pack, pl, t0 + 1500) == 0);
+    /* 计数含"首次开槽"，故首次 1 + 这里 1 次真实切槽 = 2。 */
+    CHECK(zs_writer_rotations(w) == 2);
+    zs_writer_close(w);
+    zs_writer_destroy(w);
+
+    /* 第一槽：段尾 = t0+1000（真实末帧），而不是最后关键帧 t0。 */
+    n = zs_pool_find_range(p, t0, t0 + 5000, ids, 8);
+    CHECK(n >= 2);
+    for (i = 0; i < n; ++i) {
+        zs_slot *s = zs_pool_open_slot(p, ids[i]);
+
+        CHECK(s != NULL);
+        if (zs_slot_segment_start_ms(s) == t0) {
+            found = 1;
+            CHECK(zs_slot_keyframe_count(s) == 1); /* 只有 t0 一个关键帧 */
+            CHECK(zs_slot_segment_end_ms(s) == t0 + 1000);
+        }
+        zs_slot_close(s);
+    }
+    CHECK(found);
+
+    /* 关键回归：窗口落在"最后关键帧之后、下一槽开始之前"，必须命中第一槽。
+     * 修复前 seg_end 停在 t0，此查询返回 0 条。 */
+    n = zs_pool_find_range(p, t0 + 700, t0 + 900, ids, 8);
+    CHECK(n == 1);
+    {
+        zs_pool_info info;
+
+        CHECK(zs_pool_get_info_by_id(p, ids[0], &info) == 0);
+        CHECK(info.seg_start_ms == t0);
+        CHECK(info.seg_end_ms == t0 + 1000);
+    }
+    zs_pool_close(p);
+    return 0;
+}
+
 int main(void)
 {
 #if defined(_WIN32)
@@ -385,6 +464,9 @@ int main(void)
         return 1;
     }
     if (test_writer_waits_keyframe() != 0) {
+        return 1;
+    }
+    if (test_writer_tail_end() != 0) {
         return 1;
     }
     printf("test_zstorage_pool: OK\n");

@@ -32,6 +32,11 @@ struct zs_writer {
     int64_t pending_pts;
     int64_t pending_utc;
 
+    /* 当前槽位已写入的最后一帧的归一化 UTC。索引只记关键帧，切槽又在关键帧发生，
+     * 若不单独记它，封口后 seg_end 会停在最后一个关键帧，最后一个 GOP 的尾巴
+     * 落不进 [seg_start, seg_end]，相邻段之间就出现一个 ≈GOP 长度的空洞。 */
+    uint64_t last_frame_utc_ms;
+
     int stalled; /* 当前槽位写满且不在关键帧边界：丢弃直到下一个关键帧 */
     uint32_t rotations;
     uint64_t total_bytes;
@@ -99,8 +104,14 @@ static int zs_writer_rotate(zs_writer *w, uint64_t now_ms)
 {
     if (w->lease.slot) {
         (void)zs_writer_flush_buf(w, now_ms);
+        /* 段尾推进到真实末帧：切槽点是关键帧，索引里的最后一条只是上一槽的
+         * 最后一个关键帧，中间那截 GOP 尾部已写进数据区却不属于任何段。 */
+        if (w->last_frame_utc_ms > 0) {
+            (void)zs_slot_set_segment_end(w->lease.slot, w->last_frame_utc_ms);
+        }
         (void)zs_pool_release(w->pool, &w->lease);
         w->slot_start_ms = 0;
+        w->last_frame_utc_ms = 0; /* 新槽从头计 */
     }
     w->stalled = 0;
     if (zs_pool_acquire(w->pool, w->channel_id, w->stream, now_ms, &w->lease) != 0) {
@@ -152,6 +163,10 @@ void zs_writer_begin_frame(zs_writer *w, int keyframe, int64_t pts_90k, int64_t 
     w->pending_key = keyframe ? 1 : 0;
     w->pending_pts = pts_90k;
     w->pending_utc = utc_ms;
+    /* 本帧已落到当前槽位（切槽已在上面的 rotate 完成，不会误记到旧槽）。 */
+    if (utc_ms > 0 && (uint64_t)utc_ms > w->last_frame_utc_ms) {
+        w->last_frame_utc_ms = (uint64_t)utc_ms;
+    }
 }
 
 int zs_writer_push(zs_writer *w, const void *ps, size_t len, uint64_t now_ms)
@@ -238,6 +253,9 @@ void zs_writer_close(zs_writer *w)
     }
     if (w->lease.slot) {
         (void)zs_writer_flush_buf(w, w->last_flush_ms);
+        if (w->last_frame_utc_ms > 0) {
+            (void)zs_slot_set_segment_end(w->lease.slot, w->last_frame_utc_ms);
+        }
         (void)zs_pool_release(w->pool, &w->lease);
         w->slot_start_ms = 0;
     }

@@ -39,6 +39,7 @@ typedef struct zs_slot_ctx {
     uint64_t data_end; /* 数据区有效终点（open 时快照） */
     uint64_t first_kf_ms;
     uint64_t last_kf_ms;
+    uint64_t seg_end_ms; /* 段真实结束时间（含最后 GOP 尾部；由槽位头给出） */
     uint64_t next_idx_utc; /* 下一个关键帧时间（用于给样本打 key 标志） */
     uint32_t first_kf_ts; /* 首关键帧在帧时间戳域（33 位 90k -> ms）里的位置 */
 
@@ -339,6 +340,12 @@ static zn_err_t zs_demux_open(void *ctx, const char *path)
     c->first_kf_ms = first.utc_ms;
     c->first_kf_ts = zs_utc_to_ts_domain(first.utc_ms);
     c->last_kf_ms = last.utc_ms;
+    /* 段尾以槽位头为准：封口时已把 seg_end 推进到真实末帧（含最后 GOP 尾部）。
+     * 老槽位/异常恢复的槽位 seg_end 可能仍等于最后关键帧，做一次兜底。 */
+    c->seg_end_ms = zs_slot_segment_end_ms(c->slot);
+    if (c->seg_end_ms < c->last_kf_ms) {
+        c->seg_end_ms = c->last_kf_ms;
+    }
     c->data_end = zs_slot_write_offset(c->slot);
     c->read_off = zs_slot_data_start(c->slot);
     c->next_idx_utc = first.utc_ms;
@@ -407,10 +414,11 @@ static uint64_t zs_demux_duration(void *ctx)
 {
     zs_slot_ctx *c = (zs_slot_ctx *)ctx;
 
-    if (!c || !c->slot || c->last_kf_ms <= c->first_kf_ms) {
+    if (!c || !c->slot || c->seg_end_ms <= c->first_kf_ms) {
         return 0;
     }
-    return c->last_kf_ms - c->first_kf_ms;
+    /* 用真实段尾而非最后关键帧：否则时长会比实际短一个 GOP 尾部。 */
+    return c->seg_end_ms - c->first_kf_ms;
 }
 
 static zn_err_t zs_demux_feed(void *ctx, const uint8_t *buf, size_t len)

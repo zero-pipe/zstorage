@@ -517,6 +517,20 @@ int zs_slot_add_keyframe(zs_slot *s, uint64_t utc_ms, int64_t pts_90k, uint64_t 
     return 0;
 }
 
+int zs_slot_set_segment_end(zs_slot *s, uint64_t utc_ms)
+{
+    if (!s || s->h.state != ZS_SLOT_WRITING) {
+        return -1;
+    }
+    if (s->h.keyframe_count == 0) {
+        return -1; /* 没有段起点，不推进段尾 */
+    }
+    if (utc_ms > s->h.seg_end_utc_ms) {
+        s->h.seg_end_utc_ms = utc_ms;
+    }
+    return 0;
+}
+
 int zs_slot_seal(zs_slot *s)
 {
     if (!s || !s->fp) {

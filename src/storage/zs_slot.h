@@ -112,6 +112,20 @@ int zs_slot_append(zs_slot *s, const void *buf, size_t len);
 int zs_slot_add_keyframe(zs_slot *s, uint64_t utc_ms, int64_t pts_90k, uint64_t file_offset,
                          uint32_t event_mask);
 
+/**
+ * 把段尾推进到"真实最后一帧"的时间（封口前调用，可选）。
+ *
+ * 索引只记关键帧，seg_end 默认停在最后一个关键帧。但切槽发生在下一个关键帧，
+ * 上一槽最后一个 GOP 的尾部（关键帧之后到切槽前的非关键帧）其实已经写进数据区，
+ * 却不在 [seg_start, seg_end] 里：表现为相邻两段之间出现一个 ≈GOP 长度的空洞，
+ * 且按时间窗口查询会漏掉这段尾巴。封口前调用本函数把 seg_end 推进到真实末帧，
+ * 让相邻段连续、查询不漏。
+ *
+ * 只接受比当前 seg_end 更晚的时间；早于/等于则忽略。要求已有关键帧（有段起点）。
+ * @return 0 成功（含"未推进"）；-1 参数错/非 WRITING/尚无关键帧
+ */
+int zs_slot_set_segment_end(zs_slot *s, uint64_t utc_ms);
+
 /** 封口：写回头（state=SEALED），之后不允许再写。 */
 int zs_slot_seal(zs_slot *s);
 
