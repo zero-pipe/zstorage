@@ -331,6 +331,15 @@ void zcs_rtsp_session_handle_play(zcs_rtsp_session *rs, const zcs_rtsp_message *
             if (!range_parsed || range_now) {
                 seek_ms = 0;
             }
+            /* 客户端只“打开返回的 URL”（npt=0 / 无 Range）时，按控制面
+             * playback/start 记录的段内偏移起播，避免被拉回段首；显式 npt>0
+             * 仍以客户端为准（手动拖动/播放器自带 seek）。 */
+            if (seek_ms == 0 && rs->source->vod_initial_seek_ms > 0) {
+                seek_ms = rs->source->vod_initial_seek_ms;
+                zn_info("RTSP #%u first play: apply control-plane start=%llu ms (range=%s)",
+                         rs->session_no, (unsigned long long)seek_ms,
+                         range_req ? range_req : "(none)");
+            }
             did_seek = 1;
         } else if (range_parsed && !range_now) {
             did_seek = 1;

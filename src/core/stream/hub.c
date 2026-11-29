@@ -153,6 +153,18 @@ static void source_node_free(zcs_media_source *s)
     }
 }
 
+/* 调用方须持 g_registry_mtx。s 是否还在注册表里——只做指针比较，不解引用 s，
+ * 因此对“可能已被别的线程 free 掉的句柄”也是安全的。注销入口用它挡二次释放。 */
+static int source_node_registered(const zcs_media_source *s)
+{
+    for (zcs_source_node *node = g_head; node; node = node->next) {
+        if (&node->src == s) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int registry_count_active(void)
 {
     int n = 0;
@@ -812,6 +824,83 @@ zcs_media_source *zcs_media_source_register_vod_ex(const char *schema, const cha
     return slot;
 }
 
+/* 调用方须持 g_registry_mtx：销毁点播缓冲并释放节点。 */
+static void vod_node_free_locked(zcs_media_source *s)
+{
+    zn_info("[source] vod_unregister app=%s stream=%s", s->app, s->stream);
+    zcs_vod_buffer_destroy(s->vod_buffer);
+    s->vod_buffer = NULL;
+    source_node_free(s);
+}
+
+zcs_media_source *zcs_media_source_vod_begin_open(const char *schema, const char *vhost,
+                                                  const char *app, const char *stream, int *state)
+{
+    zcs_media_source *slot;
+    char vh[ZCS_VHOST_MAX];
+
+    if (state) {
+        *state = -1;
+    }
+    if (!schema || !app || !stream) {
+        return NULL;
+    }
+    zcs_vhost_normalize(vhost, vh, sizeof(vh));
+
+    zcs_media_source_registry_lock();
+    for (zcs_source_node *node = g_head; node; node = node->next) {
+        if (!key_match(&node->src, schema, vh, app, stream)) {
+            continue;
+        }
+        slot = &node->src;
+        if (slot->publisher_ctx) {
+            zcs_media_source_registry_unlock();
+            if (state) {
+                *state = ZCS_VOD_OPEN_HAS_READER;
+            }
+            return slot;
+        }
+        if (slot->vod_opening) {
+            zcs_media_source_registry_unlock();
+            if (state) {
+                *state = ZCS_VOD_OPEN_BUSY;
+            }
+            return NULL;
+        }
+        slot->vod_opening = 1;
+        zcs_media_source_registry_unlock();
+        if (state) {
+            *state = ZCS_VOD_OPEN_OK;
+        }
+        return slot;
+    }
+
+    slot = source_node_alloc();
+    if (!slot) {
+        zcs_media_source_registry_unlock();
+        return NULL;
+    }
+    strncpy(slot->schema, schema, sizeof(slot->schema) - 1);
+    strncpy(slot->vhost, vh, sizeof(slot->vhost) - 1);
+    strncpy(slot->app, app, sizeof(slot->app) - 1);
+    strncpy(slot->stream, stream, sizeof(slot->stream) - 1);
+    slot->vod_buffer = zcs_vod_buffer_create(0);
+    if (!slot->vod_buffer) {
+        source_node_free(slot);
+        zcs_media_source_registry_unlock();
+        return NULL;
+    }
+    slot->create_stamp_ms = zn_monotonic_ms();
+    slot->publish_origin = ZCS_ORIGIN_MP4_VOD;
+    slot->vod_opening = 1;
+    zcs_media_source_registry_unlock();
+    zn_info("[source] vod_register vhost=%s app=%s stream=%s", vh, app, stream);
+    if (state) {
+        *state = ZCS_VOD_OPEN_OK;
+    }
+    return slot;
+}
+
 
 zcs_media_source *zcs_media_source_register_vod(const char *schema, const char *app,
                                                 const char *stream)
@@ -821,13 +910,45 @@ zcs_media_source *zcs_media_source_register_vod(const char *schema, const char *
 
 void zcs_media_source_unregister_vod(zcs_media_source *s)
 {
-    if (!s || !s->vod_buffer) {
+    if (!s) {
         return;
     }
     zcs_media_source_registry_lock();
-    zn_info("[source] vod_unregister app=%s stream=%s", s->app, s->stream);
-    zcs_vod_buffer_destroy(s->vod_buffer);
-    source_node_free(s);
+    /* 句柄已不在注册表里：说明别的线程已经注销并释放了它，这里再做任何事都是
+     * 踩已释放内存。同一文件被两路请求同时打开、双双失败时，旧代码就是在这里
+     * free 两次 → zcs.exe 0xc0000005。 */
+    if (!source_node_registered(s)) {
+        zcs_media_source_registry_unlock();
+        return;
+    }
+    if (!s->vod_buffer) {
+        zcs_media_source_registry_unlock();
+        return;
+    }
+    if (s->vod_opening) {
+        /* 源正在被打开线程使用（它持有该节点的唯一引用），提前释放会让它踩空。
+         * 打开方收尾时一定会回到本函数，由它完成注销。 */
+        zn_info("[source] vod_unregister deferred app=%s stream=%s", s->app, s->stream);
+        zcs_media_source_registry_unlock();
+        return;
+    }
+    vod_node_free_locked(s);
+    zcs_media_source_registry_unlock();
+}
+
+void zcs_media_source_unregister_vod_opened(zcs_media_source *s)
+{
+    if (!s) {
+        return;
+    }
+    zcs_media_source_registry_lock();
+    if (!source_node_registered(s) || !s->vod_buffer) {
+        zcs_media_source_registry_unlock();
+        return;
+    }
+    /* 清标志与释放同一把锁内完成：别的线程不会在中间拿到即将被释放的节点。 */
+    s->vod_opening = 0;
+    vod_node_free_locked(s);
     zcs_media_source_registry_unlock();
 }
 
@@ -950,12 +1071,18 @@ void zcs_media_source_clear(zcs_media_source *s)
 
 void zcs_media_source_unregister(zcs_media_source *s)
 {
-    if (!s || !s->gop_queue) {
+    if (!s) {
         return;
     }
     zcs_media_source_registry_lock();
+    /* 与 unregister_vod 同理：已被别的线程注销的句柄直接返回，绝不二次 free。 */
+    if (!source_node_registered(s) || !s->gop_queue) {
+        zcs_media_source_registry_unlock();
+        return;
+    }
     zn_info("[source] source_unregister app=%s stream=%s", s->app, s->stream);
     zcs_gop_queue_destroy(s->gop_queue);
+    s->gop_queue = NULL;
     source_node_free(s);
     zcs_media_source_registry_unlock();
 }

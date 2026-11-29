@@ -8,6 +8,7 @@
 #include "zcs/media/container/flv/flv_index.h"
 #include "zcs/core/event.h"
 #include "zn/util/log.h"
+#include "zn/platform.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -23,6 +24,9 @@
 
 #define ZCS_VOD_DIR_PATH_MAX (ZCS_CFG_PATH_MAX + ZCS_APP_MAX + ZCS_STREAM_MAX + 4)
 #define ZCS_VOD_M3U8_REL_MAX (ZCS_STREAM_MAX * 2 + 4)
+/* 同一 (vhost,app,stream) 已有人在打开时，本次请求最多等这么久。
+ * 打开失败是毫秒级，成功也就一次文件头解析；等不到就如实报失败，由客户端重试。 */
+#define ZCS_VOD_OPEN_WAIT_MS 2000
 
 static zcs_vod_config g_vod_cfg;
 
@@ -531,21 +535,43 @@ zcs_media_source *zcs_vod_source_open_vhost(const char *vhost, const char *app,
         path = resolved;
     }
 
-    src = zcs_media_source_register_vod_ex(ZCS_SCHEMA_RTMP, vhost, app, norm_stream);
-    if (!src) {
-        return NULL;
-    }
+    /*
+     * 幂等 + 串行化打开。
+     *
+     * register_vod_ex 会按 (vhost,app,stream) 复用同名节点，而 HTTP playback/start、
+     * RTSP DESCRIBE、RTMP play 可能同时到达，于是两路各自 open 同一个文件：
+     *   - 已经开好：直接复用，绝不再建第二个 reader（第二个 reader 会覆盖
+     *     publisher_ctx，前者变成没人关的孤儿，源销毁后它的定时器仍在回泵 → 踩
+     *     已释放内存）；
+     *   - 正在打开：让出，等对方有结果再判断。否则两路都失败时各自注销同一个
+     *     节点 → double free（进程 0xc0000005 的直接原因）。
+     * “查找 + 判断 + 置打开标志”必须原子完成，所以走 vod_begin_open：如果先
+     * register、再自己加锁判断，中间对方可能已经把节点注销释放，拿到的是野指针。
+     */
+    {
+        int opened_ms = 0;
+        int open_state = -1;
 
-    /* 幂等：register_vod_ex 会复用同名节点，若该源已经开过 reader 就直接返回。
-     * 再建一个 reader 会让两路 reader 共用 src->vod_buffer，后者覆盖
-     * publisher_ctx，前者变成没人关闭的孤儿——源停止、缓冲区销毁之后它的
-     * 定时器仍在回泵，直接踩已释放内存（ntdll c0000005）。 */
-    zcs_media_source_registry_lock();
-    if (src->publisher_ctx) {
-        zcs_media_source_registry_unlock();
-        return src;
+        for (;;) {
+            src = zcs_media_source_vod_begin_open(ZCS_SCHEMA_RTMP, vhost, app, norm_stream,
+                                                  &open_state);
+            if (open_state == ZCS_VOD_OPEN_HAS_READER) {
+                return src;
+            }
+            if (open_state == ZCS_VOD_OPEN_OK) {
+                break;
+            }
+            if (open_state != ZCS_VOD_OPEN_BUSY) {
+                return NULL;
+            }
+            if (opened_ms >= ZCS_VOD_OPEN_WAIT_MS) {
+                zn_warn("vod: open busy %s/%s, give up after %d ms", app, norm_stream, opened_ms);
+                return NULL;
+            }
+            zn_sleep_ms(2);
+            opened_ms += 2;
+        }
     }
-    zcs_media_source_registry_unlock();
 
     memset(&opts, 0, sizeof(opts));
     opts.file_path = path;
@@ -558,13 +584,16 @@ zcs_media_source *zcs_vod_source_open_vhost(const char *vhost, const char *app,
 
     reader = zcs_vod_reader_open(&opts);
     if (!reader) {
-        zcs_media_source_unregister_vod(src);
+        /* 本线程持有打开权，是该节点唯一的持有者：清标志 + 注销一步完成，
+         * 保证只会 free 一次，且期间没有别的线程能拿到这个节点。 */
+        zcs_media_source_unregister_vod_opened(src);
         return NULL;
     }
 
     /* 打开文件期间可能有别的线程抢先开好，这里再确认一次，输的一方只关自己的
      * reader，绝不覆盖共享的 publisher_ctx。 */
     zcs_media_source_registry_lock();
+    src->vod_opening = 0;
     if (src->publisher_ctx) {
         zcs_media_source_registry_unlock();
         zcs_vod_reader_close(reader);
@@ -663,6 +692,13 @@ uint64_t zcs_vod_source_seek_ms(zcs_media_source *src, uint64_t ms)
         return 0;
     }
     return zcs_vod_reader_seek_ms((zcs_vod_reader *)src->publisher_ctx, ms);
+}
+
+void zcs_vod_source_set_initial_seek_ms(zcs_media_source *src, uint64_t ms)
+{
+    if (src) {
+        src->vod_initial_seek_ms = ms;
+    }
 }
 
 /*

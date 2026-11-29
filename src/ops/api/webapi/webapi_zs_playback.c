@@ -79,10 +79,13 @@ size_t webapi_handle_zs_playback_start(const zcs_webapi_query_map *q, char *body
     }
     if (q->start[0]) {
         start_ms = (uint64_t)strtoull(q->start, NULL, 10);
-        if (start_ms > 0) {
-            (void)zcs_vod_source_seek_ms(src, start_ms);
-        }
     }
+    /* 起点 seek 到最近关键帧，并把实际位置记到源上：FLV/HTTP 用共享 publisher
+     * 直接生效，RTSP 首 PLAY 无显式 Range 时由 session_play 取它起播。 */
+    if (start_ms > 0) {
+        start_ms = zcs_vod_source_seek_ms(src, start_ms);
+    }
+    zcs_vod_source_set_initial_seek_ms(src, start_ms);
     dur = zcs_vod_source_duration_ms(src);
     return (size_t)snprintf(body, body_cap,
                             "{\"code\":0,\"msg\":\"success\",\"data\":{\"app\":\"%s\","

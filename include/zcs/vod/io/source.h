@@ -118,6 +118,13 @@ ZCS_API zcs_media_source *zcs_vod_source_find_or_open_ex(const char *schema, con
 ZCS_API void zcs_vod_source_prepare_play(zcs_media_source *src);
 /** 按媒体时间 seek(ms)，返回实际位置 */
 ZCS_API uint64_t zcs_vod_source_seek_ms(zcs_media_source *src, uint64_t ms);
+/**
+ * 记录控制面 playback/start 的段内起始偏移（毫秒，0=段首）。
+ *
+ * RTSP 每会话另开 play lane，首个 PLAY 若客户端未发 Range（或只发 npt=0/now），
+ * 用它作为起播点，避免被拉回段首。FLV/HTTP 走共享 publisher，不受影响。
+ */
+ZCS_API void zcs_vod_source_set_initial_seek_ms(zcs_media_source *src, uint64_t ms);
 /** 单读者 seek：优先 fifo 内重定位，否则 demux（共享 fifo） */
 ZCS_API uint64_t zcs_vod_source_seek_for_reader(zcs_media_source *src, zcs_vod_buffer_reader *rd,
                                                 uint64_t ms);
