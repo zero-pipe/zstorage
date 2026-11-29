@@ -11,6 +11,7 @@
 #define ZS_WRITER_FLUSH_MS_DEF 1000u
 #define ZS_WRITER_SLOT_MAX_MS_DEF (15u * 60u * 1000u)
 #define ZS_WRITER_SEAL_MARGIN_DEF (4u * 1024u * 1024u)
+#define ZS_WRITER_GAP_SEAL_MS_DEF 5000u
 
 struct zs_writer {
     zs_pool *pool;
@@ -20,6 +21,7 @@ struct zs_writer {
     uint32_t flush_ms;
     uint32_t slot_max_ms;
     uint64_t seal_margin;
+    uint32_t gap_seal_ms;
 
     uint8_t *buf;
     uint32_t buf_used;
@@ -67,6 +69,7 @@ zs_writer *zs_writer_create(const zs_writer_opts *opts)
     w->flush_ms = opts->flush_ms ? opts->flush_ms : ZS_WRITER_FLUSH_MS_DEF;
     w->slot_max_ms = opts->slot_max_ms ? opts->slot_max_ms : ZS_WRITER_SLOT_MAX_MS_DEF;
     w->seal_margin = opts->slot_seal_margin ? opts->slot_seal_margin : ZS_WRITER_SEAL_MARGIN_DEF;
+    w->gap_seal_ms = opts->gap_seal_ms ? opts->gap_seal_ms : ZS_WRITER_GAP_SEAL_MS_DEF;
     return w;
 }
 
@@ -99,21 +102,29 @@ static int zs_writer_flush_buf(zs_writer *w, uint64_t now_ms)
     return 0;
 }
 
+/* 封口并归还当前槽位（不申请新槽位）。 */
+static void zs_writer_seal_current(zs_writer *w, uint64_t now_ms)
+{
+    if (!w->lease.slot) {
+        w->stalled = 0;
+        return;
+    }
+    (void)zs_writer_flush_buf(w, now_ms);
+    /* 段尾推进到真实末帧：切槽点是关键帧，索引里的最后一条只是上一槽的
+     * 最后一个关键帧，中间那截 GOP 尾部已写进数据区却不属于任何段。 */
+    if (w->last_frame_utc_ms > 0) {
+        (void)zs_slot_set_segment_end(w->lease.slot, w->last_frame_utc_ms);
+    }
+    (void)zs_pool_release(w->pool, &w->lease);
+    w->slot_start_ms = 0;
+    w->last_frame_utc_ms = 0; /* 新槽从头计 */
+    w->stalled = 0;
+}
+
 /* 封口当前槽位并申请新槽位。 */
 static int zs_writer_rotate(zs_writer *w, uint64_t now_ms)
 {
-    if (w->lease.slot) {
-        (void)zs_writer_flush_buf(w, now_ms);
-        /* 段尾推进到真实末帧：切槽点是关键帧，索引里的最后一条只是上一槽的
-         * 最后一个关键帧，中间那截 GOP 尾部已写进数据区却不属于任何段。 */
-        if (w->last_frame_utc_ms > 0) {
-            (void)zs_slot_set_segment_end(w->lease.slot, w->last_frame_utc_ms);
-        }
-        (void)zs_pool_release(w->pool, &w->lease);
-        w->slot_start_ms = 0;
-        w->last_frame_utc_ms = 0; /* 新槽从头计 */
-    }
-    w->stalled = 0;
+    zs_writer_seal_current(w, now_ms);
     if (zs_pool_acquire(w->pool, w->channel_id, w->stream, now_ms, &w->lease) != 0) {
         return -1;
     }
@@ -145,6 +156,13 @@ void zs_writer_begin_frame(zs_writer *w, int keyframe, int64_t pts_90k, int64_t 
 {
     if (!w) {
         return;
+    }
+    /* 断流恢复 / 时间大跳变：相邻帧 utc 跳变超过阈值 → 先把旧槽封口（只封不开），
+     * 之后走“无槽位”分支，等下一个关键帧另开新槽。避免一个槽横跨很长的空洞、
+     * 时间轴假长而实际数据稀疏（回放“只播 1 秒”）。 */
+    if (w->lease.slot && w->last_frame_utc_ms > 0 && utc_ms > 0 &&
+        (uint64_t)utc_ms > w->last_frame_utc_ms + (uint64_t)w->gap_seal_ms) {
+        zs_writer_seal_current(w, now_ms);
     }
     if (!w->lease.slot) {
         /* 还没开槽：只有关键帧能开，否则整帧丢弃 */

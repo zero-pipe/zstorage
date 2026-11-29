@@ -37,6 +37,7 @@ typedef struct zs_writer_opts {
     uint32_t flush_ms;         /**< 最大刷盘延迟，0 取 1000ms */
     uint32_t slot_max_ms;      /**< 单槽位最长时长，0 取 15 分钟 */
     uint64_t slot_seal_margin; /**< 数据区剩余低于该值提前封口，0 取 4MB */
+    uint32_t gap_seal_ms;      /**< 相邻帧时间跳变超过该值(断流恢复)即封旧槽另开，0 取 5s */
 } zs_writer_opts;
 
 zs_writer *zs_writer_create(const zs_writer_opts *opts);
