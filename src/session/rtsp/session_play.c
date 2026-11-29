@@ -25,6 +25,33 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*
+ * 从 RTSP URL 查询串里取 start=<ms>（回放起始偏移，段内相对毫秒）。
+ * 纯 RTSP 回放的定位靠它：平台只给一个 rtsp:// 地址，偏移写在 ?start= 里。
+ * 只在 token 边界（首段或 '&' 之后）匹配 start=。返回 0 成功。
+ */
+static int rtsp_query_start_ms(const char *params, uint64_t *out)
+{
+    const char *p;
+
+    if (!params || !params[0] || !out) {
+        return -1;
+    }
+    for (p = params; p && *p; p = strchr(p, '&') ? strchr(p, '&') + 1 : NULL) {
+        if (strncmp(p, "start=", 6) == 0) {
+            char *end = NULL;
+            unsigned long long v = strtoull(p + 6, &end, 10);
+
+            if (end && end != p + 6) {
+                *out = (uint64_t)v;
+                return 0;
+            }
+            return -1;
+        }
+    }
+    return -1;
+}
+
 void zcs_rtsp_session_fill_play_ctx(zcs_rtsp_session *rs, zcs_rtp_play_run_ctx *ctx)
 {
     memset(ctx, 0, sizeof(*ctx));
@@ -331,14 +358,21 @@ void zcs_rtsp_session_handle_play(zcs_rtsp_session *rs, const zcs_rtsp_message *
             if (!range_parsed || range_now) {
                 seek_ms = 0;
             }
-            /* 客户端只“打开返回的 URL”（npt=0 / 无 Range）时，按控制面
-             * playback/start 记录的段内偏移起播，避免被拉回段首；显式 npt>0
-             * 仍以客户端为准（手动拖动/播放器自带 seek）。 */
-            if (seek_ms == 0 && rs->source->vod_initial_seek_ms > 0) {
-                seek_ms = rs->source->vod_initial_seek_ms;
-                zn_info("RTSP #%u first play: apply control-plane start=%llu ms (range=%s)",
-                         rs->session_no, (unsigned long long)seek_ms,
-                         range_req ? range_req : "(none)");
+            /* 纯 RTSP 回放的起播偏移来自 URL 的 ?start=<ms>（平台只给 rtsp 地址）。
+             * 客户端显式 npt>0（自带 seek/拖动）仍以客户端为准；兼容旧控制面
+             * playback/start 记录的 vod_initial_seek_ms 作为兜底。 */
+            if (seek_ms == 0) {
+                uint64_t qs = 0;
+
+                if (rtsp_query_start_ms(rs->params, &qs) == 0) {
+                    seek_ms = qs;
+                } else if (rs->source && rs->source->vod_initial_seek_ms > 0) {
+                    seek_ms = rs->source->vod_initial_seek_ms;
+                }
+                if (seek_ms > 0) {
+                    zn_info("RTSP #%u first play: start=%llu ms (range=%s)", rs->session_no,
+                             (unsigned long long)seek_ms, range_req ? range_req : "(none)");
+                }
             }
             did_seek = 1;
         } else if (range_parsed && !range_now) {

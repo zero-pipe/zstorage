@@ -15,6 +15,7 @@
 #include "zcs/ops/api/webhook/webhook_client.h"
 #include "zcs/egress/recorder/egress_mp4_recorder.h"
 #include "zcs/egress/recorder/egress_zs_recorder.h"
+#include "zcs/egress/recorder/zs_record_task.h"
 #include "zcs/ops/config/pull_ssl.h"
 #include "zcs/session/http/http_server.h"
 #include "zcs/session/rtmp/rtmp_server.h"
@@ -32,6 +33,9 @@
 #include "zn/util/log.h"
 #include "zn/net/ssl.h"
 #include "zn/zn.h"
+
+#include <stdlib.h>
+#include <string.h>
 
 /** destroy 时排空 poller async 的等待（ms）；过短易漏掉跨线程 buf release */
 #ifndef ZCS_SERVER_SHUTDOWN_DRAIN_MS
@@ -140,6 +144,42 @@ static zn_err_t server_setup_logging(zcs_config *cfg, const char *log_override)
  *      子系统，必须全部就绪。
  * vod 工作线程数 0 时强制成 1：否则所有异步 IO 会退化成在 poller 上同步做。
  */
+/**
+ * 回放 app 的槽位路径解析器：RTSP URL 的 stream 末尾连续数字即槽位号。
+ *
+ * 支持 "42" / "ps_42" / "<channel>_42"。要求数字前是开头或 '_'，避免把以数字
+ * 结尾的通道名误当槽位；只有槽位确实存在（池内可解析）才命中。由 vod 层在
+ * find_or_open 时回调，使回放纯走 RTSP、不依赖 HTTP 控制面。
+ */
+static int zcs_server_slot_path_resolver(const char *app, const char *stream, char *out,
+                                         size_t cap)
+{
+    const char *end;
+    const char *p;
+    unsigned long slot;
+
+    (void)app;
+    if (!stream || !stream[0] || !out || cap == 0) {
+        return -1;
+    }
+    end = stream + strlen(stream);
+    p = end;
+    while (p > stream && p[-1] >= '0' && p[-1] <= '9') {
+        --p;
+    }
+    if (p == end) {
+        return -1; /* 末尾无数字 */
+    }
+    if (!(p == stream || p[-1] == '_')) {
+        return -1; /* 数字嵌在名字中间，不当作槽位号 */
+    }
+    slot = strtoul(p, NULL, 10);
+    if (slot == 0) {
+        return -1;
+    }
+    return zcs_zs_record_slot_path((uint32_t)slot, out, cap);
+}
+
 static zn_err_t server_runtime_boot(zcs_server *s, const char *log_override)
 {
     zn_poller_pool_opts_t popts;
@@ -149,6 +189,8 @@ static zn_err_t server_runtime_boot(zcs_server *s, const char *log_override)
     zcs_protocol_opts_set_defaults(&s->cfg.protocol);
     zcs_vhost_set_enabled(s->cfg.general.enable_vhost);
     zcs_vod_config_apply(&s->cfg);
+    /* 回放纯 RTSP：DESCRIBE 时按 stream 末尾数字定位槽位文件，直接打开 .zslot 源。 */
+    zcs_vod_set_slot_resolver(zcs_server_slot_path_resolver);
     zcs_mp4_recorder_configure(&s->cfg.record);
     zcs_zs_recorder_configure(&s->cfg.storage);
     zcs_buf_pool_init(&s->cfg);

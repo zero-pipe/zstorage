@@ -29,6 +29,12 @@
 #define ZCS_VOD_OPEN_WAIT_MS 2000
 
 static zcs_vod_config g_vod_cfg;
+static zcs_vod_slot_path_fn g_slot_resolver;
+
+void zcs_vod_set_slot_resolver(zcs_vod_slot_path_fn fn)
+{
+    g_slot_resolver = fn;
+}
 
 void zcs_vod_config_default(zcs_vod_config *cfg)
 {
@@ -37,6 +43,7 @@ void zcs_vod_config_default(zcs_vod_config *cfg)
     }
     memset(cfg, 0, sizeof(*cfg));
     strncpy(cfg->record_app, "vod", sizeof(cfg->record_app) - 1);
+    strncpy(cfg->playback_app, "playback", sizeof(cfg->playback_app) - 1);
     strncpy(cfg->record_root, "./www", sizeof(cfg->record_root) - 1);
     cfg->file_repeat = 0;
 }
@@ -49,6 +56,10 @@ void zcs_vod_config_apply(zcs_config *cfg)
     zcs_vod_config_default(&g_vod_cfg);
     if (cfg->record.app[0]) {
         strncpy(g_vod_cfg.record_app, cfg->record.app, sizeof(g_vod_cfg.record_app) - 1);
+    }
+    if (cfg->record.playback_app[0]) {
+        strncpy(g_vod_cfg.playback_app, cfg->record.playback_app,
+                sizeof(g_vod_cfg.playback_app) - 1);
     }
     /*
      * 点播扫盘根目录保持 ./www（兼容 ./www/vod/*.mp4）。
@@ -450,6 +461,12 @@ int zcs_vod_is_record_app(const char *app)
     return app && cfg && cfg->record_app[0] && strcmp(app, cfg->record_app) == 0;
 }
 
+int zcs_vod_is_playback_app(const char *app)
+{
+    const zcs_vod_config *cfg = zcs_vod_config_get();
+    return app && cfg && cfg->playback_app[0] && strcmp(app, cfg->playback_app) == 0;
+}
+
 /*
  * 把 (app, stream) 解析为磁盘文件路径。多级回退的顺序体现了“精确优先”：
  *   1. .flv 包装后缀：剥掉后缀找真实文件，命中即返回（不再尝试加扩展名）；
@@ -623,6 +640,16 @@ void zcs_vod_source_stop(zcs_media_source *src)
     if (!src || !zcs_media_source_is_vod(src)) {
         return;
     }
+    /*
+     * 还有读者/lane 在用：绝不在此释放。回放停止一律交给 none_reader 路径
+     * （reader_count 归零、延迟回收、在 media poller 上执行）。这样拖动时旧会话
+     * teardown 与新会话接上之间，源不会被提前 free（修复销毁期 UAF）。
+     */
+    if (zcs_media_source_reader_count(src) > 0 || src->vod_play_lane_ref > 0) {
+        zn_info("vod: stop deferred app=%s stream=%s readers=%d lane_ref=%d", src->app, src->stream,
+                 zcs_media_source_reader_count(src), src->vod_play_lane_ref);
+        return;
+    }
     reader = (zcs_vod_reader *)src->publisher_ctx;
     if (reader) {
         zcs_media_event_publish_fini(src, ZCS_ORIGIN_MP4_VOD);
@@ -658,15 +685,29 @@ zcs_media_source *zcs_vod_source_find_or_open_ex(const char *schema, const char 
     }
 
     cfg = zcs_vod_config_get();
-    /* 只有“点播 app”（默认 vod）才按需从磁盘拉起；其他 app 视作纯直播/推流，
-     * 找不到源就如实返回 NULL，绝不擅自读盘。 */
-    if (strcmp(app, cfg->record_app) != 0) {
-        return NULL;
-    }
     if (!poller) {
         poller = zcs_media_events_poller();
     }
     if (!poller) {
+        return NULL;
+    }
+    /*
+     * 回放 app（默认 playback）：stream 末尾数字即槽位号，经存储层解析器映射到
+     * .zslot 绝对路径后直接打开。回放纯 RTSP——DESCRIBE 到此即可拉起源，不经过
+     * HTTP playback/start，避免控制面线程与媒体面并发开关源。
+     */
+    if (zcs_vod_is_playback_app(app) && g_slot_resolver) {
+        char slot_path[ZCS_CFG_PATH_MAX];
+
+        if (g_slot_resolver(app, stream, slot_path, sizeof(slot_path)) == 0) {
+            return zcs_vod_source_open_vhost(vhost, app, canon[0] ? canon : stream, slot_path,
+                                             poller);
+        }
+        return NULL;
+    }
+    /* 只有“点播 app”（默认 vod）才按需从磁盘拉起；其他 app 视作纯直播/推流，
+     * 找不到源就如实返回 NULL，绝不擅自读盘。 */
+    if (strcmp(app, cfg->record_app) != 0) {
         return NULL;
     }
     return zcs_vod_source_open_vhost(vhost, app, canon[0] ? canon : stream, NULL, poller);

@@ -137,6 +137,12 @@ typedef struct zcs_proxy_config {
 typedef struct zcs_record_config {
     char app[ZCS_APP_MAX];
     char root[ZCS_CFG_PATH_MAX];
+    /**
+     * 回放 app 名（默认 "playback"）。RTSP URL `rtsp://host:sp/<playback_app>/<stream>`
+     * 里 stream 末尾数字识别为槽位号，DESCRIBE 时直接打开该 .zslot 源——回放纯 RTSP，
+     * 不经过 HTTP 控制面。
+     */
+    char playback_app[ZCS_APP_MAX];
     int file_repeat;
     /** 直播 MP4 单文件最长秒数（默认 180）；到期后在关键帧切文件 */
     int mp4_max_second;

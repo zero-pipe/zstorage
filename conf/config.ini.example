@@ -180,6 +180,9 @@ max_sessions_per_ip=0
 # 录像落在 {root}/{stream}/{YYYY-MM-DD}/{YYYYMMDDHHMMSS}.mp4
 # 录制 app 名（点播/文件访问使用的 app，默认 vod）
 app=vod
+# 回放 app 名（槽位回放使用的 RTSP app，默认 playback）。
+# RTSP URL: rtsp://host:8654/playback/<stream>?start=<ms>，stream 末尾数字即槽位号。
+playback_app=playback
 # 录像根目录（相对进程工作目录）
 root=./www/record
 # 1 = 循环播放同一个文件（点播循环）；0=播完停止

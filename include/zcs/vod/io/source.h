@@ -22,8 +22,20 @@ extern "C" {
 typedef struct zcs_vod_config {
     char record_app[ZCS_APP_MAX];
     char record_root[ZCS_CFG_PATH_MAX];
+    /** 回放 app 名（默认 "playback"）。该 app 下的流按槽位解析，纯 RTSP 打开。 */
+    char playback_app[ZCS_APP_MAX];
     int file_repeat;
 } zcs_vod_config;
+
+/**
+ * 槽位路径解析回调：把 (playback_app, stream) 映射到磁盘上的 .zslot 绝对路径。
+ * 由存储/录制层在组合根注册，vod 层不直接依赖 storage。
+ * @return 0 成功；非 0 无法解析。
+ */
+typedef int (*zcs_vod_slot_path_fn)(const char *app, const char *stream, char *out, size_t cap);
+
+/** 注册槽位路径解析器（组合根启动时调用一次）。 */
+ZCS_API void zcs_vod_set_slot_resolver(zcs_vod_slot_path_fn fn);
 
 /** 以默认值填充 cfg：record_app="vod"、record_root="./www"、file_repeat=0。 */
 ZCS_API void zcs_vod_config_default(zcs_vod_config *cfg);
@@ -37,6 +49,8 @@ ZCS_API const zcs_vod_config *zcs_vod_config_get(void);
 
 /** app 是否为点播 record_app（配置项） */
 ZCS_API int zcs_vod_is_record_app(const char *app);
+/** app 是否为回放 playback_app（配置项，默认 "playback"） */
+ZCS_API int zcs_vod_is_playback_app(const char *app);
 
 /** 相对路径安全校验（禁止 .. 与绝对路径） */
 ZCS_API int zcs_vod_rel_path_safe(const char *rel);

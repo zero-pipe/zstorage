@@ -230,6 +230,8 @@ static const zcs_cfg_field k_proxy[] = {
 /* [record] */
 static const zcs_cfg_field k_record[] = {
     {"app", "appName", ZCS_CFG_F_STR, OFF(record, app), STSZ(record, app), NULL},
+    {"playback_app", "playbackApp", ZCS_CFG_F_STR, OFF(record, playback_app),
+     STSZ(record, playback_app), NULL},
     {"root", "mp4_save_path", ZCS_CFG_F_STR, OFF(record, root), STSZ(record, root), NULL},
     {"file_repeat", "fileRepeat", ZCS_CFG_F_BOOL, OFF(record, file_repeat), 0, NULL},
     {"mp4_max_second", "mp4MaxSecond", ZCS_CFG_F_INT, OFF(record, mp4_max_second), 0, NULL},
@@ -453,6 +455,7 @@ void zcs_config_default(zcs_config *cfg)
 
     /* [record] */
     strncpy(cfg->record.app, "vod", sizeof(cfg->record.app) - 1);
+    strncpy(cfg->record.playback_app, "playback", sizeof(cfg->record.playback_app) - 1);
     strncpy(cfg->record.root, "./www/record", sizeof(cfg->record.root) - 1);
     cfg->record.file_repeat = 0;
     cfg->record.mp4_max_second = 180;

@@ -932,6 +932,14 @@ void zcs_media_source_unregister_vod(zcs_media_source *s)
         zcs_media_source_registry_unlock();
         return;
     }
+    /* 仍有读者/lane 在使用：不能在此时 destroy buffer + free 节点，否则命中销毁
+     * 期的 UAF。交由 none_reader（reader_count 归零后）再次 stop 回收。 */
+    if (s->reader_count > 0 || s->vod_play_lane_ref > 0) {
+        zn_info("[source] vod_unregister deferred (readers=%d lane_ref=%d) app=%s stream=%s",
+                 s->reader_count, s->vod_play_lane_ref, s->app, s->stream);
+        zcs_media_source_registry_unlock();
+        return;
+    }
     vod_node_free_locked(s);
     zcs_media_source_registry_unlock();
 }

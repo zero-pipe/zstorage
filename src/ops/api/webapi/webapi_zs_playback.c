@@ -80,11 +80,11 @@ size_t webapi_handle_zs_playback_start(const zcs_webapi_query_map *q, char *body
     if (q->start[0]) {
         start_ms = (uint64_t)strtoull(q->start, NULL, 10);
     }
-    /* 起点 seek 到最近关键帧，并把实际位置记到源上：FLV/HTTP 用共享 publisher
-     * 直接生效，RTSP 首 PLAY 无显式 Range 时由 session_play 取它起播。 */
-    if (start_ms > 0) {
-        start_ms = zcs_vod_source_seek_ms(src, start_ms);
-    }
+    /*
+     * 只记录起始偏移，不在此 seek 共享 publisher：回放走纯 RTSP，偏移由会话的
+     * play lane 在它自己的 poller 上 seek（避免控制面线程与媒体面泵并发动同一份
+     * demux/fifo）。RTSP 首 PLAY 从 URL 的 ?start= 或这里的兜底取偏移。
+     */
     zcs_vod_source_set_initial_seek_ms(src, start_ms);
     dur = zcs_vod_source_duration_ms(src);
     return (size_t)snprintf(body, body_cap,

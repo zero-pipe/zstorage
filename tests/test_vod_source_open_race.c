@@ -9,11 +9,13 @@
  */
 #include "zcs/core/stream/hub.h"
 #include "zcs/vod/io/source.h"
+#include "zcs/ops/config/config.h"
 #include "zn/poller/poller.h"
 #include "zb/os/thread.h"
 #include "zb/os/platform.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -81,11 +83,75 @@ static int test_initial_seek_field(void)
     return 0;
 }
 
+/* 纯 RTSP 回放：playback app 下的流走槽位路径解析器直接打开，其它 app 不走。 */
+static int g_resolver_calls;
+static int g_resolver_ret;
+static char g_resolver_path[512];
+
+static int test_slot_resolver(const char *app, const char *stream, char *out, size_t cap)
+{
+    (void)app;
+    (void)stream;
+    g_resolver_calls++;
+    if (g_resolver_ret != 0) {
+        return g_resolver_ret;
+    }
+    if (!out || cap == 0) {
+        return -1;
+    }
+    snprintf(out, cap, "%s", g_resolver_path);
+    return 0;
+}
+
+static int test_playback_app_routing(void)
+{
+    zcs_media_source *s;
+
+    CHECK(zcs_vod_is_playback_app("playback") == 1);
+    CHECK(zcs_vod_is_playback_app("vod") == 0);
+    CHECK(zcs_vod_is_playback_app(NULL) == 0);
+
+    zcs_vod_set_slot_resolver(test_slot_resolver);
+
+    /* 解析器报失败：回放 app 打开失败返回 NULL，且解析器确实被调用一次 */
+    g_resolver_calls = 0;
+    g_resolver_ret = -1;
+    s = zcs_vod_source_find_or_open_ex(ZCS_SCHEMA_RTSP, ZCS_DEFAULT_VHOST, "playback", "ps_7",
+                                       g_poller);
+    CHECK(s == NULL);
+    CHECK(g_resolver_calls == 1);
+
+    /* 解析器给出不存在的槽位路径：以 reader 打开失败告终（NULL），解析器仍被调用 */
+    g_resolver_calls = 0;
+    g_resolver_ret = 0;
+    snprintf(g_resolver_path, sizeof(g_resolver_path), "./www/__zcs_no_such_slot__.zslot");
+    s = zcs_vod_source_find_or_open_ex(ZCS_SCHEMA_RTSP, ZCS_DEFAULT_VHOST, "playback", "ps_7",
+                                       g_poller);
+    CHECK(s == NULL);
+    CHECK(g_resolver_calls == 1);
+
+    /* 非回放 app：不走槽位解析器 */
+    g_resolver_calls = 0;
+    g_resolver_ret = 0;
+    s = zcs_vod_source_find_or_open_ex(ZCS_SCHEMA_RTSP, ZCS_DEFAULT_VHOST, "live", "ps_7",
+                                       g_poller);
+    CHECK(s == NULL);
+    CHECK(g_resolver_calls == 0);
+
+    zcs_vod_set_slot_resolver(NULL);
+    return 0;
+}
+
 int main(void)
 {
     zb_thread *poller_th;
     zb_thread *ths[RACE_THREADS];
+    zcs_config cfg;
     int i;
+
+    /* 初始化 vod 配置默认值（playback_app="playback"），供回放 app 判定使用 */
+    memset(&cfg, 0, sizeof(cfg));
+    zcs_vod_config_apply(&cfg);
 
     g_poller = zn_poller_create();
     CHECK(g_poller != NULL);
@@ -98,6 +164,7 @@ int main(void)
 
     CHECK(test_double_unregister_is_safe() == 0);
     CHECK(test_initial_seek_field() == 0);
+    CHECK(test_playback_app_routing() == 0);
 
     for (i = 0; i < RACE_THREADS; ++i) {
         ths[i] = zb_thread_create(open_missing_worker, NULL);
