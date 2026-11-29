@@ -6,6 +6,7 @@
 #include "zcs/session/http/http_server.h"
 #include "zcs/play/dispatch.h"
 #include "zcs/protocol/http/websocket/framer.h"
+#include "zcs/vod/play/flv_muxer.h"
 #include "zcs/ops/config/config.h"
 #include "zcs/protocol/http/route.h"
 #include "zcs/protocol/http/session_api.h"
@@ -85,6 +86,10 @@ void zcs_http_session_stop_stream(zcs_http_session *hs)
     hs->file_remain = 0;
     hs->hls_send_len = 0;
     hs->hls_send_off = 0;
+    if (hs->vod_muxer) {
+        zcs_vod_flv_muxer_destroy(hs->vod_muxer);
+        hs->vod_muxer = NULL;
+    }
     http_play_teardown(hs);
     hs->state = ZCS_HTTP_SESSION_STATE_IDLE;
     if (hs->splitter) {
@@ -204,6 +209,10 @@ static void http_session_free(zcs_http_session *hs)
     }
     free(hs->file_rd_buf);
     hs->file_rd_buf = NULL;
+    if (hs->vod_muxer) {
+        zcs_vod_flv_muxer_destroy(hs->vod_muxer);
+        hs->vod_muxer = NULL;
+    }
     http_play_teardown(hs);
     zcs_http_request_reader_destroy(hs->splitter);
     free(hs->send_buf);

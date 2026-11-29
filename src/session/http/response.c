@@ -1028,7 +1028,10 @@ void zcs_http_session_flush(zcs_http_session *hs)
     if (!hs) {
         return;
     }
-    if (hs->state == ZCS_HTTP_SESSION_STATE_FILE_SENDING) {
+    if (hs->state == ZCS_HTTP_SESSION_STATE_STREAMING ||
+        hs->state == ZCS_HTTP_SESSION_STATE_WS_STREAMING) {
+        zcs_http_session_stream_flush(hs);
+    } else if (hs->state == ZCS_HTTP_SESSION_STATE_FILE_SENDING) {
         flush_file(hs);
     } else if (hs->state == ZCS_HTTP_SESSION_STATE_HLS_SENDING) {
         flush_hls(hs);

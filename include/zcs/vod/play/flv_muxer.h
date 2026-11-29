@@ -69,6 +69,13 @@ ZCS_API void zcs_vod_flv_muxer_skip_bootstrap(zcs_vod_flv_muxer *m);
 ZCS_API void zcs_vod_flv_muxer_bind_play_clock(zcs_vod_flv_muxer *m, struct zcs_egress_clock *clk);
 /** 设置追赶突发帧数（<=0 视为 0，即不追赶）。 */
 ZCS_API void zcs_vod_flv_muxer_set_catchup(zcs_vod_flv_muxer *m, int catchup);
+/**
+ * 设置播放截止点（源媒体毫秒，与 seek 同一时间域）。到达后 next 不再产出媒体帧，
+ * 供“时间窗回放（如 T-10s ~ T+10s）”在边界处干净收尾。0 表示不限制。
+ */
+ZCS_API void zcs_vod_flv_muxer_set_end_ms(zcs_vod_flv_muxer *m, uint64_t end_ms);
+/** 是否已到达截止点（end_ms>0 且已越过）。 */
+ZCS_API int zcs_vod_flv_muxer_end_reached(const zcs_vod_flv_muxer *m);
 /** 查询视频是否已 armed（已发出可解码的视频起始点）。 */
 ZCS_API int zcs_vod_flv_muxer_video_armed(const zcs_vod_flv_muxer *m);
 /** 查询当前 catchup 突发剩余帧数（0 表示已处于常规节奏）。 */

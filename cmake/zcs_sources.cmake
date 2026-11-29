@@ -84,6 +84,7 @@ set(ZCS_SESSION_SOURCES
     src/session/rtmp/session_vod.c
     src/session/http/http_server.c
     src/session/http/response.c
+    src/session/http/flv_vod.c
     src/session/rtsp/announce.c
     src/session/rtsp/dispatch.c
     src/session/rtsp/record.c
@@ -154,6 +155,7 @@ set(ZCS_ROLE_SOURCES
     src/vod/io/flv_metadata.c
     src/vod/io/file_reader.c
     src/vod/play/play_lane.c
+    src/vod/play/flv_muxer.c
     src/vod/io/source.c
 )
 

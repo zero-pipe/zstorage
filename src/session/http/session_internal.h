@@ -49,6 +49,7 @@ typedef enum zcs_http_session_state {
 typedef struct zcs_http_session zcs_http_session;
 
 typedef struct zcs_flv_live_muxer zcs_flv_live_muxer;
+typedef struct zcs_vod_flv_muxer zcs_vod_flv_muxer;
 typedef struct zcs_vod_play_lane zcs_vod_play_lane;
 
 struct zcs_http_session {
@@ -85,6 +86,12 @@ struct zcs_http_session {
     uint64_t
         play_start_ms; /**< 播放开始 zn_monotonic_ms()；供 on_play_stop 上报 duration_ms */
     int ws_mode;
+    /** HTTP-FLV / WS-FLV 点播复用器（在流式状态下驱动；NULL 表示非 FLV 流）。 */
+    zcs_vod_flv_muxer *vod_muxer;
+    /** FLV 时间窗截止点（源媒体毫秒，与 seek 同域）；0 表示播到片尾。 */
+    uint64_t flv_end_ms;
+    /** 最近一次成功产出 FLV tag 的墙钟；用于片尾空闲判定。 */
+    uint64_t flv_last_data_ms;
     uint8_t *send_buf;
     size_t send_cap;
 };
@@ -102,6 +109,10 @@ extern struct zcs_http_server *g_http_service_instance;
 
 void zcs_http_session_stop_stream(zcs_http_session *hs);
 void zcs_http_session_flush(zcs_http_session *hs);
+/** 驱动 FLV/WS-FLV 流式发送（由 flush 在 STREAMING/WS_STREAMING 状态下调用）。 */
+void zcs_http_session_stream_flush(zcs_http_session *hs);
+/** 注册 HTTP-FLV / WS-FLV 路由（VOD 时间窗回放）。 */
+void zcs_http_flv_routes_register(void);
 
 void zcs_http_response_send_error(zcs_http_session *hs, int code, const char *reason);
 void zcs_http_response_send_json(zcs_http_session *hs, int status, const char *body,
