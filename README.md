@@ -1,6 +1,6 @@
 # Zero Cloud Storage (ZCS)
 
-ZCS 是零云存储组件：按通道主动拉流，把视频以 MPEG-PS 写进预分配的槽位文件（`.zslot`），提供录像查询与 RTSP 回放。回放只走 RTSP，播放器拖动进度条通过 stop + start 重建会话。
+ZCS 是零云存储组件：按通道主动拉流，把视频以 MPEG-PS 写进预分配的槽位文件（`.zslot`），提供录像查询与 RTSP 回放。回放只走 RTSP，平台只下发一个 `rtsp://.../playback/<stream>?start=<ms>` 地址；拖动靠会话 `Range: npt=` 或带新 `?start=` 重连定位。
 
 ## 定位
 
@@ -40,19 +40,31 @@ cmake --build build --config Release
 | `/index/api/zstorage/record/delete` | 按槽位号删除录像 |
 | `/index/api/zstorage/node/status` | 节点状态（容量、用量、活跃任务） |
 
-回放：
+回放只走 RTSP：平台只下发一个 RTSP 地址即可，无需再调 HTTP 控制面。
+
+```
+rtsp://<host>:<rtsp_port>/playback/<stream>?start=<段内相对毫秒>
+```
+
+- app 名由 `[record] playback_app` 配置（默认 `playback`）。
+- `stream` 末尾连续数字即槽位号（如 `ps_42`、`42`）；数字前须为开头或 `_`。
+- `start` 可省略（从段首起播），也可用 RTSP `Range: npt=` 显式定位（客户端拖动时优先采用）。
+- 每个 RTSP 会话各自打开独立 play lane（reader + fifo + 偏移），不同客户端可看不同位置，
+  互不影响；会话 TEARDOWN 后源在 `reader_count` 归零、经 none_reader 延时后回收。
+- DESCRIBE 时按 URL 直接打开对应 `.zslot` 源，全程不经过 HTTP 控制面。
+
+HTTP 回放接口仅为兼容保留（`start` 只登记起始偏移，不做运行中 seek）：
 
 | 接口 | 说明 |
 |------|------|
-| `/index/api/zstorage/playback/start` | 定位到片段并注册 VOD 源，返回 RTSP 流名；`start` 为段内相对毫秒 |
-| `/index/api/zstorage/playback/stop` | 停止回放源 |
-
-拖动进度条：先 `playback/stop`，再带新的 `start` 调 `playback/start`，不提供运行中 seek。RTSP 客户端只需打开返回的 URL 即从 `start` 起播（首个 PLAY 无 `Range`/`npt=0` 时采用该偏移；显式 `npt>0` 以客户端为准），FLV/HTTP 由共享 publisher 直接生效。
+| `/index/api/zstorage/playback/start` | 定位到片段并登记 VOD 源，返回 RTSP 流名；`start` 为段内相对毫秒 |
+| `/index/api/zstorage/playback/stop` | 请求停止回放源（读者/lane 仍在时延后到空闲回收，不即时释放） |
 
 ## 回放链路
 
 ```
-playback/start → vod_source_open(.zslot) → file_reader → zslot_demuxer
+RTSP DESCRIBE → find_or_open(playback app) → 槽位解析 → vod_source_open(.zslot)
+  → 每会话 play lane → file_reader → zslot_demuxer
   → MPEG-PS 解复用 → H.264/H.265/AAC → rtp_play_pump → RTSP 出流
 ```
 

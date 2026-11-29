@@ -12,7 +12,7 @@
 
 ## 1. 定位与术语
 
-zstorage 是**中心视频云存储节点**：按通道**主动拉流**，把视频打成标准 **MPEG-PS** 写进**预分配槽位文件**（`.zslot`），提供录像查询与 **RTSP 回放**。回放只走 RTSP；拖动进度条通过 `stop + start` 重建会话，不提供运行中 seek。
+zstorage 是**中心视频云存储节点**：按通道**主动拉流**，把视频打成标准 **MPEG-PS** 写进**预分配槽位文件**（`.zslot`），提供录像查询与 **RTSP 回放**。回放只走 RTSP：平台只下发一个 `rtsp://.../playback/<stream>?start=<ms>` 地址；播放器拖动通过同会话 `Range: npt=` 或带着新 `?start=` 重连定位，不经过 HTTP 控制面。
 
 | 术语 | 含义 |
 |---|---|
@@ -46,11 +46,11 @@ flowchart LR
     W --> POOL[("槽位池<br/>FREE/WRITING/SEALED")]
   end
 
-  subgraph PB["回放链路 (zstorage)"]
-    API["playback/start"] --> SRCV["VOD 源<br/>zcs_vod_source_open"]
+  subgraph PB["回放链路 (zstorage，纯 RTSP)"]
+    API["RTSP DESCRIBE<br/>/playback/&lt;stream&gt;?start="] --> SRCV["VOD 源<br/>zcs_vod_source_open"]
     SRCV --> DMX["zslot demuxer<br/>数据区当 PS"]
     DMX --> FIFO[("vod_buffer")]
-    FIFO --> LANE["play_lane"]
+    FIFO --> LANE["每会话 play_lane"]
     LANE --> OUT["RTSP 出流"]
   end
 
@@ -236,22 +236,38 @@ PS 下游（GB28181/第三方）需要**每个关键帧前带参数集**才能�
 
 ## 5. 回放链路
 
-### 5.1 控制面 API（`src/ops/api/webapi/webapi_zs_playback.c`）
+### 5.1 回放入口：纯 RTSP
+
+平台只下发一个 RTSP 地址，播放器（zplayer）直接打开即可，**不经过 HTTP 控制面**：
+
+```
+rtsp://<host>:<rtsp_port>/playback/<stream>?start=<段内相对毫秒>
+```
+
+- app 名取 `[record] playback_app`（默认 `playback`）。
+- `stream` 末尾连续数字即槽位号（`42` / `ps_42` / `<channel>_42`；数字前须为开头或 `_`），
+  DESCRIBE 时由 `zcs_server_slot_path_resolver` 映射为 `.zslot` 绝对路径并打开。
+- `start` 可省略（段首起播）；也可用 RTSP `Range: npt=` 显式定位。首 PLAY 优先级：
+  客户端 `npt>0` > URL `?start=` > 兼容字段 `vod_initial_seek_ms`。
+- 每个 RTSP 会话各自打开**独立 play lane**（reader + fifo + 偏移），多客户端可看不同位置，
+  互不干扰；会话 TEARDOWN 后 lane 关闭，源在 `reader_count` 归零、经 none_reader 延时回收。
+
+HTTP 回放接口仅为**兼容**保留（`start` 只登记起始偏移，不做运行中 seek）：
 
 | 接口 | 入参 | 出参 |
 |---|---|---|
 | `/index/api/zstorage/playback/start` | `slot=<id>` `[channel=]` `[start=<ms>]` `[app=]` `[stream=]` | `app / stream / slot / start / duration` |
 | `/index/api/zstorage/playback/stop` | `app=` `stream=` | — |
 
-- `start` 的 `start` 是**段内相对毫秒**（相对该槽位首关键帧）；后端会 seek 到不晚于它的最近关键帧，并把实际位置记到源上。
-- **RTSP 首 PLAY 起播点**：客户端只"打开返回的 URL"、未发 `Range`（或只发 `npt=0`/`now`）时，RTSP 会话按上面记录的起始偏移起播，不会被拉回段首；客户端显式发 `npt>0` 时以客户端为准（播放器自带 seek/拖动）。FLV/HTTP 走共享 publisher，`start` 直接生效。
+- 若仍调用 `playback/start`，它只登记 `vod_initial_seek_ms` 并预先打开源（幂等，DESCRIBE 会复用）；
+  `start` 是**段内相对毫秒**（相对该槽位首关键帧）。
+- `playback/stop` 不再即时释放：读者/lane 仍在时**延后**到空闲回收，避免拖动期 UAF（见 5.2）。
 - `app` 默认 `playback`；`stream` 缺省按 `channel_slot` 或 `ps_<slot>` 生成。
-- 平台/播放器按返回的 `app/stream` 拉 RTSP 即可。
-- **拖动进度条 = 先 `stop` 再带新 `start` 调 `start`**，不提供运行中 seek（见 5.5）。
 
 ### 5.2 VOD 源打开与并发幂等（重要竞态修复）
 
-`playback/start` 本质是 `zcs_vod_source_open_vhost(vhost, app, stream, slot_path, poller)`（`src/vod/io/source.c`）：
+无论经 RTSP DESCRIBE 还是兼容的 `playback/start`，打开本质都是
+`zcs_vod_source_open_vhost(vhost, app, stream, slot_path, poller)`（`src/vod/io/source.c`）：
 
 1. 注册/复用 `(vhost, app, stream)` 媒体源节点；
 2. 建 VOD reader（demux + 灌 `vod_buffer`）；
@@ -271,6 +287,19 @@ PS 下游（GB28181/第三方）需要**每个关键帧前带参数集**才能�
 | `ZCS_VOD_OPEN_BUSY` | 别人正在打开，等 2ms 重试，最多 `ZCS_VOD_OPEN_WAIT_MS=2000ms` 后如实报失败 |
 
 打开失败只走 `zcs_media_source_unregister_vod_opened`（清标志 + 注销在同一把锁内），保证只 free 一次。
+
+**停止/回收的引用守卫（拖动崩溃根因）**：回放期间存在 `reader_count`（各会话 play lane 的
+reader）与 `vod_play_lane_ref`（lane 持有的 publisher 引用）。旧逻辑里控制面 `playback/stop`
+会立即 `reader_close + publish_fini + unregister_vod`，而拖动时旧 RTSP 会话尚未 teardown、
+buffer 仍在被泵，于是命中销毁期 UAF（`0xc0000005`）。现在两道守卫：
+
+- `zcs_vod_source_stop`：`reader_count>0 || vod_play_lane_ref>0` 时**直接返回、延后回收**；
+- `zcs_media_source_unregister_vod`：同样条件下不 `destroy buffer`、不 `free` 节点。
+
+唯一的真正回收点是 none_reader：读者归零 → `schedule_none_reader_check`（默认 20s）→
+`on_none_reader_fire` 复查 `reader_count==0` → `zcs_vod_source_stop`。lane 在关闭时先
+`vod_lane_pub_release` 再关自己的 reader，因此「`reader_count==0` 时 `vod_play_lane_ref` 必为 0」，
+回收不会再被 lane 卡住。
 
 ### 5.3 zslot demuxer —— 把槽位数据区当 PS 文件读（`src/media/container/zslot/zslot_demuxer.c`）
 
@@ -309,14 +338,20 @@ zslot demuxer ──on_packet──▶ vod_buffer（环形，写满背压）
 - `play_lane`（`src/vod/play/play_lane.c`）封装 reader + FIFO 读者，`demux_fill` 按 lag 目标（48）预灌；`seek_ms` 会同时对齐 FIFO 读者到最近视频关键帧。
 - 出流走既有 egress：RTSP 会话从 lane/buffer 取 muxed ES，经 `rtp_muxer` 打包发出（详见 `docs/stream-pipeline.md` 4.6/4.7）。
 
-### 5.5 拖动 = stop + start 重建会话
+### 5.5 拖动/定位
 
-- 不提供运行中 seek：正在出流的 reader 由各自 poller 驱动，**跨线程改其 demux/fifo 不安全**。
-- 播放器拖动到 T：先 `playback/stop` 停旧流 → 再 `playback/start(start=T 相对于新槽位首关键帧)` → 新会话重新 seek 到最近关键帧 → 新 reader/fifo → 出流。
-- 代价：每次拖动重建流、画面短暂中断；以稳定性优先。
-- 段内定位本身仍用 `zs_slot_find` 的关键帧索引（start 路径内部会重定位 demuxer）。
+回放**不做**跨会话共享 publisher 的运行中 seek（那是控制面线程改媒体面，不安全）。
+定位走会话自己的 play lane：
 
-> 若一段录像跨多个槽位，平台先 `record/query` 得到命中有序槽位，回放时按需逐段 `playback/start`。
+- **同会话 seek**：拖动后播放器对同一 RTSP 会话重发 `PLAY` 并带 `Range: npt=<ms>`，
+  `handle_play` 的 `is_replay` 分支对**该会话的 lane** seek 到最近关键帧，再重灌 fifo。
+  seek 在会话自己的 poller 上执行，和其它会话互不影响。
+- **重连定位**：播放器也可 TEARDOWN 后带新 `?start=` 重新打开 URL，新建会话/新 lane。
+- 两个方式都不需要 `playback/stop` + `playback/start`（HTTP 回放接口仅为兼容保留）。
+- 段内定位仍用 `zs_slot_find` 的关键帧索引（入参/出参都是段内相对毫秒）。
+
+> 若一段录像跨多个槽位，平台先 `record/query` 得到命中有序槽位，再按槽位号逐个给出
+> RTSP URL（`/playback/<channel>_<slot>?start=<ms>`）。
 
 ### 5.6 播放通道销毁的线程安全
 
@@ -371,8 +406,9 @@ zslot demuxer ──on_packet──▶ vod_buffer（环形，写满背压）
 | `/index/api/zstorage/record/query` | `[channel=]` `start=<ms>` `end=<ms>`，返回命中有序槽位段 |
 | `/index/api/zstorage/record/delete` | `slots=1,2,3`（CSV），按槽位删除（仅 SEALED 且未钉住） |
 | `/index/api/zstorage/node/status` | 容量/已用/槽位/空闲/活跃任务 |
-| `/index/api/zstorage/playback/start` | `slot=<id>` `[channel=]` `[start=<ms>]`，返回 `app/stream/duration` |
-| `/index/api/zstorage/playback/stop` | `app=` `stream=` |
+| 回放入口（纯 RTSP） | `rtsp://<host>:<rtsp_port>/playback/<stream>?start=<ms>`，stream 末尾数字=槽位号 |
+| `/index/api/zstorage/playback/start` | 兼容：`slot=<id>` `[channel=]` `[start=<ms>]`，返回 `app/stream/duration` |
+| `/index/api/zstorage/playback/stop` | 兼容：`app=` `stream=`（读者在用时延后回收） |
 
 ---
 
@@ -381,7 +417,7 @@ zslot demuxer ──on_packet──▶ vod_buffer（环形，写满背压）
 1. **AAC 描述子**：音频裸帧直入 PSM，AAC 在 PS 里缺 MPEG-4 `es_info` 描述子，ffmpeg 解码会报 channel element 告警（视频不受影响）；要支持需给 `ps_muxer_add_stream` 传 `AudioSpecificConfig`。
 2. **一个槽位只对应一路流**；同一流名重连会另开新槽位，时间上连续。
 3. **删除不释放磁盘**：槽位回收即复用，容量由池按 `capacity_gb` + `retention_days` 双控。
-4. **回放只走 RTSP**，拖动靠 stop+start；跨槽位回放需控制面先 `record/query` 再逐段 start。
+4. **回放只走 RTSP**，平台只下发一个 RTSP URL；拖动用会话 `Range: npt=` 或带新 `?start=` 重连；跨槽位回放先 `record/query` 再按槽位逐个给 URL。
 5. **槽位头 CRC 校验失败**的槽位会被跳过、不删除（保护用户数据），需人工排查。
 6. **写盘在 poller 同步**（面向录制器），落盘错误由 `zs_writer_push` 反馈并 `stalled`（丢弃到下一个关键帧再切槽）——评审红线：录制路径禁止阻塞调用。
 
@@ -402,7 +438,8 @@ zslot demuxer ──on_packet──▶ vod_buffer（环形，写满背压）
 | PS 复用桥（codec→libmpeg ps_muxer） | `src/bridge/zm_ps_muxer.c` |
 | zslot 容器 demuxer（数据区当 PS、时间戳域换算） | `src/media/container/zslot/zslot_demuxer.c` |
 | MPEG-PS 解复用 | `src/media/container/mpegps/mpegps_demuxer.c` |
-| VOD 源打开/幂等/停止/seek | `src/vod/io/source.c` |
+| VOD 源打开/幂等/停止引用守卫/seek | `src/vod/io/source.c` |
+| 回放 app 与槽位路径解析器（组合根注册） | `src/ops/server/zcs_server.c` (`zcs_server_slot_path_resolver`) · `[record] playback_app` |
 | VOD reader / file_reader | `src/vod/io/reader.c` · `src/vod/io/file_reader.c` |
 | VOD play lane（缓冲/seek/追帧/销毁回投 poller） | `src/vod/play/play_lane.c` |
 | 回放控制面 API | `src/ops/api/webapi/webapi_zs_playback.c` |
