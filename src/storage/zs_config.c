@@ -52,4 +52,5 @@ void zs_writer_opts_from_config(zs_writer_opts *out, const zcs_storage_config *c
     out->slot_seal_margin = cfg->seal_margin_mb > 0
                                 ? (uint64_t)cfg->seal_margin_mb * ZS_MB
                                 : 0ULL;
+    out->gap_seal_ms = cfg->gap_seal_ms > 0 ? (uint32_t)cfg->gap_seal_ms : 0u;
 }

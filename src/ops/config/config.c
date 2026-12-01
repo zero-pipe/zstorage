@@ -254,6 +254,7 @@ static const zcs_cfg_field k_storage[] = {
     {"flush_ms", "flushMs", ZCS_CFG_F_INT, OFF(storage, flush_ms), 0, NULL},
     {"slot_max_second", "slotMaxSecond", ZCS_CFG_F_INT, OFF(storage, slot_max_second), 0, NULL},
     {"seal_margin_mb", "sealMarginMb", ZCS_CFG_F_INT, OFF(storage, seal_margin_mb), 0, NULL},
+    {"gap_seal_ms", "gapSealMs", ZCS_CFG_F_INT, OFF(storage, gap_seal_ms), 0, NULL},
     {"pull_host", "pullHost", ZCS_CFG_F_STR, OFF(storage, pull_host), STSZ(storage, pull_host), NULL},
     {"pull_port", "pullPort", ZCS_CFG_F_INT, OFF(storage, pull_port), 0, NULL},
     {NULL, NULL, ZCS_CFG_F_STR, 0, 0, NULL}};
@@ -474,6 +475,7 @@ void zcs_config_default(zcs_config *cfg)
     cfg->storage.flush_ms = 1000;
     cfg->storage.slot_max_second = 900;
     cfg->storage.seal_margin_mb = 4;
+    cfg->storage.gap_seal_ms = 5000;
     strncpy(cfg->storage.pull_host, "127.0.0.1", sizeof(cfg->storage.pull_host) - 1);
     cfg->storage.pull_port = 554;
 

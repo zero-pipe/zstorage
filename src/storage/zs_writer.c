@@ -4,6 +4,8 @@
  */
 #include "storage/zs_writer.h"
 
+#include "zn/util/log.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -162,6 +164,14 @@ void zs_writer_begin_frame(zs_writer *w, int keyframe, int64_t pts_90k, int64_t 
      * 时间轴假长而实际数据稀疏（回放“只播 1 秒”）。 */
     if (w->lease.slot && w->last_frame_utc_ms > 0 && utc_ms > 0 &&
         (uint64_t)utc_ms > w->last_frame_utc_ms + (uint64_t)w->gap_seal_ms) {
+        uint64_t jump = (uint64_t)utc_ms - w->last_frame_utc_ms;
+
+        /* 诊断：定位“段被频繁切短”到底是真空洞还是归一化时钟重锚（对齐墙钟）。
+         * utc 会被 zs_clock 在断流/回跳/落后墙钟时强行前推到墙钟，跳变 ≈ 空洞时长，
+         * 因此这里打印跳变大小、两侧 utc、以及本次是否落在关键帧，便于判断。 */
+        zn_info("[zs] 断流封口 slot=%u jump=%llums last_utc=%llu now_utc=%lld key=%d", w->lease.id,
+                (unsigned long long)jump, (unsigned long long)w->last_frame_utc_ms,
+                (long long)utc_ms, keyframe);
         zs_writer_seal_current(w, now_ms);
     }
     if (!w->lease.slot) {

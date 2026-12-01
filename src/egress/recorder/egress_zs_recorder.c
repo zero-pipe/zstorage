@@ -52,6 +52,9 @@ typedef struct zs_recorder {
     size_t au_cap;
     char stream[ZS_SLOT_STREAM_MAX];
     uint32_t last_slot_id; /* 已上报封口的槽位号，用于检测切槽并回调 on_record_ps */
+    uint64_t last_tick_ms; /* 上一个 tick 的单调时间，用于检测 poller 被阻塞 */
+    uint64_t last_video_ms; /* 上一次喂到视频帧的单调时间，用于检测源侧断帧 */
+    int video_wait_logged;  /* 本轮断帧是否已告警，避免刷屏 */
 } zs_recorder;
 
 static struct {
@@ -313,6 +316,8 @@ static void rec_feed(zs_recorder *r, const zcs_gop_slot *slot)
             return;
         }
         key = slot->keyframe;
+        r->last_video_ms = zn_monotonic_ms();
+        r->video_wait_logged = 0;
         zs_writer_begin_frame(r->writer, key, co.pts_90k, co.utc_ms, zn_monotonic_ms());
         (void)zcs_zm_ps_muxer_input_video(r->ps_mux, r->video_stream, au, au_len, key,
                                           pts90 & ZS_PTS_MASK, dts90 & ZS_PTS_MASK);
@@ -384,6 +389,17 @@ static void rec_pump(zs_recorder *r)
     for (n = 0; n < ZS_REC_TICK_FRAMES && zcs_gop_reader_read_muxed(r->reader, &slot, 0) > 0; ++n) {
         rec_feed(r, &slot);
     }
+    /* 诊断：pump 每 tick 都在跑但已经很长时间没有视频帧送进来 —— 源侧（拉流上游）
+     * 断帧，不是本进程卡顿。和 tick 阻塞日志配合即可区分"源断 vs zcs 自身卡"。 */
+    if (r->last_video_ms != 0 && !r->video_wait_logged) {
+        uint64_t now = zn_monotonic_ms();
+
+        if (now > r->last_video_ms && now - r->last_video_ms > 2000u) {
+            zn_warn("[zs] 源侧断帧 %llums（上游无视频帧到达）",
+                    (unsigned long long)(now - r->last_video_ms));
+            r->video_wait_logged = 1;
+        }
+    }
     (void)zs_writer_tick(r->writer, zn_monotonic_ms());
     /* 切槽检测：当前槽位号变了，说明上一个槽位已封口 -> 回调 on_record_ps 登记。 */
     cur_slot = zs_writer_slot_id(r->writer);
@@ -403,6 +419,19 @@ static void rec_tick_cb(void *user)
     }
     zb_mutex_lock(r->mu);
     if (!r->closing) {
+        /* 诊断：录制 tick 本应每 ZS_REC_TICK_MS(20ms) 跑一次。若被明显拖长，说明
+         * 录制所处的 poller(main_poller) 被阻塞（回放读盘/源 teardown 等同 poller 任务），
+         * 这会饿死拉流 ingest，让归一化时钟落后墙钟后被强制重锚 → 触发断流封口。 */
+        {
+            uint64_t now = zn_monotonic_ms();
+
+            if (r->last_tick_ms != 0 && now > r->last_tick_ms &&
+                now - r->last_tick_ms > 300u) {
+                zn_warn("[zs] 录制 tick 被阻塞 %llums（poller 忙）",
+                        (unsigned long long)(now - r->last_tick_ms));
+            }
+            r->last_tick_ms = now;
+        }
         rec_pump(r);
     }
     zb_mutex_unlock(r->mu);
