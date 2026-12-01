@@ -170,21 +170,16 @@ size_t webapi_handle_rtp_connect(const zcs_webapi_query_map *q, const zcs_web_ap
 size_t webapi_handle_rtp_close(const zcs_webapi_query_map *q, char *body, size_t body_cap,
                                       int *http_status)
 {
-    zcs_rtp_ps_server_slot *slot = NULL;
     int flag = 0;
 
     *http_status = 200;
     if (q->key[0]) {
-        slot = zcs_rtp_ps_server_find_by_key(q->key);
+        flag = zcs_rtp_ps_server_close_by_key(q->key);
     } else if (q->app[0] && (q->stream[0] || q->stream_id[0])) {
         char key[256];
         const char *stream = q->stream[0] ? q->stream : q->stream_id;
         zcs_rtp_ps_server_make_key(q->vhost[0] ? q->vhost : NULL, q->app, stream, key, sizeof(key));
-        slot = zcs_rtp_ps_server_find_by_key(key);
-    }
-    if (slot) {
-        zcs_rtp_ps_server_close(slot);
-        flag = 1;
+        flag = zcs_rtp_ps_server_close_by_key(key);
     }
     return (size_t)snprintf(body, body_cap, "{\"code\":0,\"data\":{\"flag\":%s}}",
                             flag ? "true" : "false");

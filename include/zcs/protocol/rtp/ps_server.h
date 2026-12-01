@@ -80,6 +80,9 @@ ZCS_API zn_err_t zcs_rtp_ps_server_connect(zn_poller *poller, const char *vhost,
 /** 关闭槽位：停监听、销毁媒体管线并从注册表摘除；对 NULL 安全。 */
 ZCS_API void zcs_rtp_ps_server_close(zcs_rtp_ps_server_slot *slot);
 
+/** 按键关闭：在锁内原子摘除匹配的槽位后再销毁。返回 1=命中并销毁，0=无此 key。 */
+ZCS_API int zcs_rtp_ps_server_close_by_key(const char *key);
+
 /** 按 make_key 生成的键查找槽位（借用指针，随槽位关闭失效）；未找到返回 NULL。 */
 ZCS_API zcs_rtp_ps_server_slot *zcs_rtp_ps_server_find_by_key(const char *key);
 
