@@ -1,34 +1,35 @@
 /**
- * @file zcs_server.c
+ * @file zms_server.c
  * @brief 媒体服务器接口：配置 / poller / 协议装配（自 zcs 上收）。
  */
-#include "zcs/server.h"
+#include "zms/server.h"
 
-#include "zcs/core/auth.h"
-#include "zcs/util/dns_cache.h"
-#include "zcs/core/module_registry.h"
-#include "zcs/core/stream/hub.h"
-#include "zcs/core/stream/url.h"
-#include "zcs/egress/pacing/egress_pacing.h"
-#include "zcs/publish/ingest/common/protocol_opts.h"
-#include "zcs/pull/proxy.h"
-#include "zcs/ops/api/webhook/webhook_client.h"
-#include "zcs/egress/recorder/egress_mp4_recorder.h"
+#include "zms/core/auth.h"
+#include "zms/util/dns_cache.h"
+#include "zms/core/module_registry.h"
+#include "zms/core/stream/hub.h"
+#include "zms/core/stream/url.h"
+#include "zms/egress/pacing/egress_pacing.h"
+#include "zms/publish/ingest/common/protocol_opts.h"
+#include "zms/pull/proxy.h"
+#include "zms/ops/api/webhook/webhook_client.h"
+#include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zcs/egress/recorder/egress_zs_recorder.h"
 #include "zcs/egress/recorder/zs_record_task.h"
-#include "zcs/ops/config/pull_ssl.h"
-#include "zcs/session/http/http_server.h"
-#include "zcs/session/rtmp/rtmp_server.h"
-#include "zcs/session/rtsp/rtsp_server.h"
-#include "zcs/session/rtsp/session_auth.h"
-#include "zcs/protocol/rtsp/transport.h"
-#include "zcs/util/buf_pool.h"
-#include "zcs/util/poller_drain.h"
-#include "zcs/core/gop/queue.h"
-#include "zcs/core/gop/limits.h"
-#include "zcs/ops/api/webapi/webapi.h"
-#include "zcs/vod/io/source.h"
-#include "zcs/util/thread_pool.h"
+#include "zms/ops/config/pull_ssl.h"
+#include "zms/session/http/http_server.h"
+#include "zms/session/rtmp/rtmp_server.h"
+#include "zms/session/rtsp/rtsp_server.h"
+#include "zms/session/rtsp/session_auth.h"
+#include "zms/protocol/rtsp/transport.h"
+#include "zms/util/buf_pool.h"
+#include "zms/util/poller_drain.h"
+#include "zms/core/gop/queue.h"
+#include "zms/core/gop/limits.h"
+#include "zms/media/container/container_registry.h"
+#include "zms/ops/api/webapi/webapi.h"
+#include "zms/vod/io/source.h"
+#include "zms/util/thread_pool.h"
 #include "zn/poller/poller_pool.h"
 #include "zn/util/log.h"
 #include "zn/net/ssl.h"
@@ -37,9 +38,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+/** zstorage 宿主 WebAPI 路由安装（webapi_zs_host.c） */
+void zcs_webapi_host_dispatch_install(void);
+/** zstorage 独有的 .zslot demuxer（zms 只提供容器 ID/接口） */
+extern const zms_container_demuxer_ops zms_container_zslot_ops;
+
 /** destroy 时排空 poller async 的等待（ms）；过短易漏掉跨线程 buf release */
-#ifndef ZCS_SERVER_SHUTDOWN_DRAIN_MS
-#define ZCS_SERVER_SHUTDOWN_DRAIN_MS 200u
+#ifndef ZMS_SERVER_SHUTDOWN_DRAIN_MS
+#define ZMS_SERVER_SHUTDOWN_DRAIN_MS 200u
 #endif
 
 
@@ -56,32 +62,32 @@
 #include <sys/resource.h>
 #endif
 
-struct zcs_server {
-    zcs_config cfg;
+struct zms_server {
+    zms_config cfg;
     zn_poller_pool *poller_pool;
     zn_poller *main_poller;
     unsigned poller_count;
 
-    zcs_server_hooks hooks;
+    zms_server_hooks hooks;
     int hooks_set;
 
-    zcs_rtmp_server *rtmp;
-    zcs_http_server *http;
+    zms_rtmp_server *rtmp;
+    zms_http_server *http;
     zn_ssl_ctx *ssl_ctx;
-    zcs_rtsp_server *rtsp;
-    zcs_live_pull_proxy *proxy;
+    zms_rtsp_server *rtsp;
+    zms_live_pull_proxy *proxy;
 
     int started;
     volatile int stop_flag;
 };
 
-static zcs_server *g_signal_server;
+static zms_server *g_signal_server;
 
 /* 信号处理只置 stop_flag（异步信号安全：仅写 volatile int），真正的关闭
- * 由 zcs_server_run 的主循环轮询到标志后走正常销毁路径——绝不能在信号处理
+ * 由 zms_server_run 的主循环轮询到标志后走正常销毁路径——绝不能在信号处理
  * 函数里做 malloc/free/加锁等非异步信号安全的操作。 */
 #if defined(_WIN32)
-static BOOL WINAPI zcs_server_win_ctrl(DWORD ctrl_type)
+static BOOL WINAPI zms_server_win_ctrl(DWORD ctrl_type)
 {
     if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT ||
         ctrl_type == CTRL_CLOSE_EVENT || ctrl_type == CTRL_SHUTDOWN_EVENT) {
@@ -93,7 +99,7 @@ static BOOL WINAPI zcs_server_win_ctrl(DWORD ctrl_type)
     return FALSE;
 }
 #else
-static void zcs_server_sig_stop(int sig)
+static void zms_server_sig_stop(int sig)
 {
     (void)sig;
     if (g_signal_server) {
@@ -101,14 +107,14 @@ static void zcs_server_sig_stop(int sig)
     }
 }
 
-static void zcs_server_sig_hup(int sig)
+static void zms_server_sig_hup(int sig)
 {
     (void)sig;
     zn_log_reopen_file();
 }
 #endif
 
-static zn_err_t server_setup_logging(zcs_config *cfg, const char *log_override)
+static zn_err_t server_setup_logging(zms_config *cfg, const char *log_override)
 {
     if (log_override && log_override[0]) {
         strncpy(cfg->general.log_file, log_override, sizeof(cfg->general.log_file) - 1);
@@ -151,7 +157,7 @@ static zn_err_t server_setup_logging(zcs_config *cfg, const char *log_override)
  * 结尾的通道名误当槽位；只有槽位确实存在（池内可解析）才命中。由 vod 层在
  * find_or_open 时回调，使回放纯走 RTSP、不依赖 HTTP 控制面。
  */
-static int zcs_server_slot_path_resolver(const char *app, const char *stream, char *out,
+static int zms_server_slot_path_resolver(const char *app, const char *stream, char *out,
                                          size_t cap)
 {
     const char *end;
@@ -180,35 +186,39 @@ static int zcs_server_slot_path_resolver(const char *app, const char *stream, ch
     return zcs_zs_record_slot_path((uint32_t)slot, out, cap);
 }
 
-static zn_err_t server_runtime_boot(zcs_server *s, const char *log_override)
+static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
 {
     zn_poller_pool_opts_t popts;
     unsigned gop_tg;
 
-    zcs_egress_pacing_init(&s->cfg.play.pacing);
-    zcs_protocol_opts_set_defaults(&s->cfg.protocol);
-    zcs_vhost_set_enabled(s->cfg.general.enable_vhost);
-    zcs_vod_config_apply(&s->cfg);
+    zms_egress_pacing_init(&s->cfg.play.pacing);
+    zms_protocol_opts_set_defaults(&s->cfg.protocol);
+    zms_vhost_set_enabled(s->cfg.general.enable_vhost);
+    zms_vod_config_apply(&s->cfg);
     /* 回放纯 RTSP：DESCRIBE 时按 stream 末尾数字定位槽位文件，直接打开 .zslot 源。 */
-    zcs_vod_set_slot_resolver(zcs_server_slot_path_resolver);
-    zcs_mp4_recorder_configure(&s->cfg.record);
+    zms_vod_set_slot_resolver(zms_server_slot_path_resolver);
+    zms_mp4_recorder_configure(&s->cfg.record);
     zcs_zs_recorder_configure(&s->cfg.storage);
-    zcs_buf_pool_init(&s->cfg);
+    zms_buf_pool_init(&s->cfg);
     /* 0 会让所有异步 IO 退化到 poller 线程上同步执行：强制至少 1 个线程。 */
-    zcs_vod_thread_pool_init(s->cfg.general.vod_work_threads > 0 ? s->cfg.general.vod_work_threads
+    zms_vod_thread_pool_init(s->cfg.general.vod_work_threads > 0 ? s->cfg.general.vod_work_threads
                                                                  : 1);
     gop_tg = s->cfg.general.gop_target_gops;
     if (gop_tg == 0) {
-        gop_tg = ZCS_GOP_QUEUE_TARGET_GOPS;
+        gop_tg = ZMS_GOP_QUEUE_TARGET_GOPS;
     }
-    zcs_gop_queue_set_default_target_gops(gop_tg);
-    zcs_gop_queue_set_default_cache_ms(s->cfg.general.gop_cache_sec * 1000u);
+    zms_gop_queue_set_default_target_gops(gop_tg);
+    zms_gop_queue_set_default_cache_ms(s->cfg.general.gop_cache_sec * 1000u);
     if (s->cfg.general.gop_max_bytes > 0) {
-        zcs_gop_queue_set_default_byte_budget((size_t)s->cfg.general.gop_max_bytes);
+        zms_gop_queue_set_default_byte_budget((size_t)s->cfg.general.gop_max_bytes);
     }
 
     zn_platform_init();
-    zcs_modules_register_all();
+    zms_modules_register_all();
+    /* .zslot 是 zstorage 私有容器：注册到 libzms 的 demuxer 表后才能回放。 */
+    zms_container_register_demuxer(&zms_container_zslot_ops);
+    /* 宿主私有 WebAPI 路由：/index/api/zstorage/* 由 zstorage 业务层处理。 */
+    zcs_webapi_host_dispatch_install();
 
     if (server_setup_logging(&s->cfg, log_override) != ZN_OK) {
         return ZN_ERR_IO;
@@ -227,17 +237,17 @@ static zn_err_t server_runtime_boot(zcs_server *s, const char *log_override)
             zn_poller_pool_destroy(s->poller_pool);
             s->poller_pool = NULL;
         }
-        zcs_vod_thread_pool_fini();
-        zcs_buf_pool_fini();
+        zms_vod_thread_pool_fini();
+        zms_buf_pool_fini();
         return ZN_ERR_IO;
     }
 
     s->main_poller = zn_poller_pool_get(s->poller_pool, 0);
-    zcs_poller_pool_buf_attach(s->poller_pool, &s->cfg);
+    zms_poller_pool_buf_attach(s->poller_pool, &s->cfg);
     return ZN_OK;
 }
 
-static void server_runtime_shutdown(zcs_server *s)
+static void server_runtime_shutdown(zms_server *s)
 {
     if (s->poller_pool) {
         /*
@@ -246,39 +256,39 @@ static void server_runtime_shutdown(zcs_server *s)
          * 3) 再排空一次（stop 后队列里可能还有尾包）
          * 4) 再 detach 本地池，避免 owner 已空仍入 freelist
          */
-        zcs_poller_pool_drain_async_wait(s->poller_pool, ZCS_SERVER_SHUTDOWN_DRAIN_MS);
+        zms_poller_pool_drain_async_wait(s->poller_pool, ZMS_SERVER_SHUTDOWN_DRAIN_MS);
         zn_poller_pool_stop(s->poller_pool);
-        zcs_poller_pool_drain_async(s->poller_pool);
-        zcs_poller_pool_buf_detach(s->poller_pool);
+        zms_poller_pool_drain_async(s->poller_pool);
+        zms_poller_pool_buf_detach(s->poller_pool);
         zn_poller_pool_destroy(s->poller_pool);
         s->poller_pool = NULL;
     }
     s->main_poller = NULL;
-    zcs_vod_thread_pool_fini();
-    zcs_buf_pool_fini();
-    zcs_egress_pacing_fini();
+    zms_vod_thread_pool_fini();
+    zms_buf_pool_fini();
+    zms_egress_pacing_fini();
     zn_log_close_file();
     zn_platform_fini();
 }
 
 /* 汇总实际监听端口。服务已起时以服务实际绑定端口为准（可配置为 0 让内核
  * 分配，此时配置里的端口不可信），未起时回落到配置值。 */
-static void server_fill_ports(const zcs_server *s, zcs_media_server_ports *ports)
+static void server_fill_ports(const zms_server *s, zms_media_server_ports *ports)
 {
     memset(ports, 0, sizeof(*ports));
-    ports->rtmp = s->rtmp ? (unsigned)zcs_rtmp_server_port(s->rtmp) : s->cfg.rtmp.port;
-    ports->rtsp = s->rtsp ? (unsigned)zcs_rtsp_server_port(s->rtsp) : s->cfg.rtsp.port;
-    ports->http = s->http ? (unsigned)zcs_http_server_port(s->http) : s->cfg.http.port;
+    ports->rtmp = s->rtmp ? (unsigned)zms_rtmp_server_port(s->rtmp) : s->cfg.rtmp.port;
+    ports->rtsp = s->rtsp ? (unsigned)zms_rtsp_server_port(s->rtsp) : s->cfg.rtsp.port;
+    ports->http = s->http ? (unsigned)zms_http_server_port(s->http) : s->cfg.http.port;
 }
 
-static void print_play_urls(const zcs_media_server_ports *ports, const zcs_media_source *src)
+static void print_play_urls(const zms_media_server_ports *ports, const zms_media_source *src)
 {
-    zcs_media_urls u;
+    zms_media_urls u;
 
     if (!ports || !src) {
         return;
     }
-    zcs_media_urls_build(&u, src, ports);
+    zms_media_urls_build(&u, src, ports);
     if (u.rtsp_play[0]) {
         printf("      RTSP     : %s\r\n", u.rtsp_play);
     }
@@ -287,7 +297,7 @@ static void print_play_urls(const zcs_media_server_ports *ports, const zcs_media
     }
 }
 
-static void print_generic_play_urls(const zcs_media_server_ports *ports, const zcs_config *cfg)
+static void print_generic_play_urls(const zms_media_server_ports *ports, const zms_config *cfg)
 {
     (void)cfg;
     printf("      RTSP     : rtsp://127.0.0.1:%u/live/{stream}\r\n", ports->rtsp);
@@ -329,17 +339,17 @@ static void raise_fd_limit(void)
  *   3. 依次 create+start RTMP/HTTP/RTSP。
  * 任何一个监听启动失败都返回错误，由调用方 server_stop_services 整体回滚。
  */
-static zn_err_t server_start_services(zcs_server *s)
+static zn_err_t server_start_services(zms_server *s)
 {
-    zcs_config *cfg = &s->cfg;
+    zms_config *cfg = &s->cfg;
 
     /* 大并发下 fd 是首要资源，尽量在监听前就抬高。 */
     raise_fd_limit();
-    zcs_media_events events;
-    zcs_rtmp_server_opts ropts;
-    zcs_http_server_opts fopts;
-    zcs_rtsp_server_opts sopts;
-    zcs_auth_options auth_opt;
+    zms_media_events events;
+    zms_rtmp_server_opts ropts;
+    zms_http_server_opts fopts;
+    zms_rtsp_server_opts sopts;
+    zms_auth_options auth_opt;
     zn_err_t err;
     const char *lhost;
 
@@ -352,16 +362,16 @@ static zn_err_t server_start_services(zcs_server *s)
     auth_opt.enable = cfg->auth.enable;
     strncpy(auth_opt.token_param, cfg->auth.token_param, sizeof(auth_opt.token_param) - 1);
 
-    zcs_media_events_set(s->main_poller, &events,
+    zms_media_events_set(s->main_poller, &events,
                          cfg->general.stream_none_reader_delay_ms);
-    zcs_media_events_set_continue_push_ms(cfg->protocol.continue_push_ms);
+    zms_media_events_set_continue_push_ms(cfg->protocol.continue_push_ms);
     /* 预解析配置里的固定远端地址：避免首次连接时在 poller 上做 DNS。 */
     if (cfg->proxy.pull[0]) {
-        zcs_dns_cache_warm(cfg->proxy.pull);
+        zms_dns_cache_warm(cfg->proxy.pull);
     }
 
-    zcs_auth_init(&auth_opt);
-    zcs_webhook_init(s->main_poller, cfg);
+    zms_auth_init(&auth_opt);
+    zms_webhook_init(s->main_poller, cfg);
 
     lhost = cfg->general.listen_host[0] ? cfg->general.listen_host : "0.0.0.0";
 
@@ -388,7 +398,7 @@ static zn_err_t server_start_services(zcs_server *s)
         ropts.idle_timeout_ms = (uint64_t)cfg->protocol.idle_timeout_sec * 1000u;
         ropts.max_sessions = (unsigned)cfg->protocol.max_sessions;
         ropts.max_sessions_per_ip = (unsigned)cfg->protocol.max_sessions_per_ip;
-        s->rtmp = zcs_rtmp_server_create(&ropts);
+        s->rtmp = zms_rtmp_server_create(&ropts);
         if (!s->rtmp) {
             zn_error("RTMP service create failed");
             return ZN_ERR_IO;
@@ -408,7 +418,7 @@ static zn_err_t server_start_services(zcs_server *s)
     fopts.idle_timeout_ms = (uint64_t)cfg->protocol.idle_timeout_sec * 1000u;
     fopts.max_sessions = (unsigned)cfg->protocol.max_sessions;
     fopts.max_sessions_per_ip = (unsigned)cfg->protocol.max_sessions_per_ip;
-    s->http = zcs_http_server_create(&fopts);
+    s->http = zms_http_server_create(&fopts);
     if (!s->http) {
         zn_error("HTTP service create failed");
         return ZN_ERR_IO;
@@ -426,7 +436,7 @@ static zn_err_t server_start_services(zcs_server *s)
         sopts.idle_timeout_ms = (uint64_t)cfg->protocol.idle_timeout_sec * 1000u;
         sopts.max_sessions = (unsigned)cfg->protocol.max_sessions;
         sopts.max_sessions_per_ip = (unsigned)cfg->protocol.max_sessions_per_ip;
-        s->rtsp = zcs_rtsp_server_create(&sopts);
+        s->rtsp = zms_rtsp_server_create(&sopts);
         if (!s->rtsp) {
             zn_error("RTSP service create failed");
             return ZN_ERR_IO;
@@ -435,14 +445,14 @@ static zn_err_t server_start_services(zcs_server *s)
 
 
     if (s->rtmp) {
-        err = zcs_rtmp_server_start(s->rtmp);
+        err = zms_rtmp_server_start(s->rtmp);
         if (err != ZN_OK) {
             zn_error("RTMP listen failed port=%u: %s", cfg->rtmp.port, zn_strerror(err));
             return err;
         }
     }
 
-    err = zcs_http_server_start(s->http);
+    err = zms_http_server_start(s->http);
     if (err != ZN_OK) {
         zn_error("HTTP listen failed port=%u: %s", cfg->http.port, zn_strerror(err));
         return err;
@@ -450,16 +460,16 @@ static zn_err_t server_start_services(zcs_server *s)
 
     if (s->rtsp) {
         if (cfg->rtsp.auth_user[0]) {
-            zcs_rtsp_auth_configure(cfg->rtsp.auth_user, cfg->rtsp.auth_pass);
+            zms_rtsp_auth_configure(cfg->rtsp.auth_user, cfg->rtsp.auth_pass);
             zn_info("RTSP Digest auth enabled user=%s", cfg->rtsp.auth_user);
         }
-        zcs_rtsp_set_test_reject_tcp_setup(cfg->rtsp.test_reject_tcp_setup);
-        zcs_rtsp_set_rtp_transport_type(cfg->rtsp.rtp_transport_type);
-        zcs_rtsp_multicast_configure(cfg->rtsp.multicast_addr, cfg->rtsp.multicast_port_base,
+        zms_rtsp_set_test_reject_tcp_setup(cfg->rtsp.test_reject_tcp_setup);
+        zms_rtsp_set_rtp_transport_type(cfg->rtsp.rtp_transport_type);
+        zms_rtsp_multicast_configure(cfg->rtsp.multicast_addr, cfg->rtsp.multicast_port_base,
                                      cfg->rtsp.multicast_ttl);
-        zcs_rtsp_set_low_latency(cfg->rtsp.low_latency);
+        zms_rtsp_set_low_latency(cfg->rtsp.low_latency);
 
-        err = zcs_rtsp_server_start(s->rtsp);
+        err = zms_rtsp_server_start(s->rtsp);
         if (err != ZN_OK) {
             zn_error("RTSP listen failed port=%u: %s", cfg->rtsp.port, zn_strerror(err));
 #if !defined(_WIN32)
@@ -475,14 +485,14 @@ static zn_err_t server_start_services(zcs_server *s)
 
     /* 所有监听已就绪、端口确定，向 web 平台自注册并开启心跳续注册。 */
     {
-        zcs_media_server_ports ports;
+        zms_media_server_ports ports;
 
         server_fill_ports(s, &ports);
-        zcs_webhook_server_started(cfg, &ports);
-        zcs_webhook_start_keepalive(cfg, &ports);
+        zms_webhook_server_started(cfg, &ports);
+        zms_webhook_start_keepalive(cfg, &ports);
         /* 云存储节点独立自注册与心跳（与取流节点分离，供平台登记独立存储节点）。 */
-        zcs_webhook_storage_started(cfg, &ports);
-        zcs_webhook_start_storage_keepalive(cfg, &ports);
+        zms_webhook_storage_started(cfg, &ports);
+        zms_webhook_start_storage_keepalive(cfg, &ports);
     }
 
     return ZN_OK;
@@ -494,63 +504,63 @@ static zn_err_t server_start_services(zcs_server *s)
  * 静默失败会导致“配置了却播不了”难排查）。create 成功后 start 失败要销毁
  * 已创建对象，避免半初始化泄漏。
  */
-static zn_err_t server_start_proxy(zcs_server *s)
+static zn_err_t server_start_proxy(zms_server *s)
 {
-    zcs_config *cfg = &s->cfg;
+    zms_config *cfg = &s->cfg;
 
     if (!cfg->proxy.pull[0]) {
         return ZN_OK;
     }
 
     {
-        zcs_live_pull_proxy_opts popt = {
+        zms_live_pull_proxy_opts popt = {
             .poller_pool = s->poller_pool,
             .pull_url = cfg->proxy.pull,
-            .ssl_ctx = zcs_pull_ssl_ctx(cfg),
+            .ssl_ctx = zms_pull_ssl_ctx(cfg),
             .app = cfg->proxy.app[0] ? cfg->proxy.app : NULL,
             .stream = cfg->proxy.stream[0] ? cfg->proxy.stream : NULL,
             .proxy_prefix = cfg->proxy.prefix[0] ? cfg->proxy.prefix : NULL,
             .retry_count = cfg->proxy.retry_count,
             .reconnect_delay_ms = cfg->proxy.reconnect_delay_ms,
         };
-        s->proxy = zcs_live_pull_proxy_create(&popt);
-        if (!s->proxy || zcs_live_pull_proxy_start(s->proxy) != ZN_OK) {
+        s->proxy = zms_live_pull_proxy_create(&popt);
+        if (!s->proxy || zms_live_pull_proxy_start(s->proxy) != ZN_OK) {
             zn_error("live_pull_proxy start failed: %s", cfg->proxy.pull);
-            zcs_live_pull_proxy_destroy(s->proxy);
+            zms_live_pull_proxy_destroy(s->proxy);
             s->proxy = NULL;
             return ZN_ERR_IO;
         }
-        zn_info("proxy active: %s -> %s/%s", cfg->proxy.pull, zcs_live_pull_proxy_app(s->proxy),
-                 zcs_live_pull_proxy_stream(s->proxy));
+        zn_info("proxy active: %s -> %s/%s", cfg->proxy.pull, zms_live_pull_proxy_app(s->proxy),
+                 zms_live_pull_proxy_stream(s->proxy));
     }
     return ZN_OK;
 }
 
-static void server_stop_services(zcs_server *s)
+static void server_stop_services(zms_server *s)
 {
     /* 关闭顺序与启动大致相反：先停 webhook/auth 等中间层，最后才停底层监听
      * （RTSP/HTTP/RTMP）与事件系统。 */
-    zcs_webhook_fini();
-    zcs_auth_fini();
-    zcs_live_pull_proxy_destroy(s->proxy);
+    zms_webhook_fini();
+    zms_auth_fini();
+    zms_live_pull_proxy_destroy(s->proxy);
     s->proxy = NULL;
     if (s->rtsp) {
-        zcs_rtsp_server_stop(s->rtsp);
-        zcs_rtsp_server_destroy(s->rtsp);
+        zms_rtsp_server_stop(s->rtsp);
+        zms_rtsp_server_destroy(s->rtsp);
         s->rtsp = NULL;
     }
-    zcs_rtsp_udp_registry_fini();
+    zms_rtsp_udp_registry_fini();
     if (s->http) {
-        zcs_http_server_stop(s->http);
-        zcs_http_server_destroy(s->http);
+        zms_http_server_stop(s->http);
+        zms_http_server_destroy(s->http);
         s->http = NULL;
     }
     if (s->rtmp) {
-        zcs_rtmp_server_stop(s->rtmp);
-        zcs_rtmp_server_destroy(s->rtmp);
+        zms_rtmp_server_stop(s->rtmp);
+        zms_rtmp_server_destroy(s->rtmp);
         s->rtmp = NULL;
     }
-    zcs_media_events_fini();
+    zms_media_events_fini();
     if (s->ssl_ctx) {
         zn_ssl_ctx_destroy(s->ssl_ctx);
         s->ssl_ctx = NULL;
@@ -558,24 +568,24 @@ static void server_stop_services(zcs_server *s)
     s->started = 0;
 }
 
-static zcs_server *server_alloc(void)
+static zms_server *server_alloc(void)
 {
-    zcs_server *s = (zcs_server *)calloc(1, sizeof(*s));
+    zms_server *s = (zms_server *)calloc(1, sizeof(*s));
     return s;
 }
 
-zcs_server *zcs_server_create_from_ini(const char *config_path, const char *log_override)
+zms_server *zms_server_create_from_ini(const char *config_path, const char *log_override)
 {
-    zcs_server *s = server_alloc();
+    zms_server *s = server_alloc();
     if (!s) {
         return NULL;
     }
 
     /* 先取默认配置再覆盖 ini：保证 ini 里缺省的项都有合理默认值。
      * ini 解析失败是硬错误（用户显式给了路径却读不了，不能静默用默认）。 */
-    zcs_config_default(&s->cfg);
+    zms_config_default(&s->cfg);
     if (config_path && config_path[0]) {
-        if (zcs_config_load_ini(&s->cfg, config_path) != ZN_OK) {
+        if (zms_config_load_ini(&s->cfg, config_path) != ZN_OK) {
             fprintf(stderr, "failed to load config: %s\r\n", config_path);
             free(s);
             return NULL;
@@ -591,16 +601,16 @@ zcs_server *zcs_server_create_from_ini(const char *config_path, const char *log_
 
 /* 用调用方提供的完整配置创建 server。cfg 为 NULL 时用默认配置。
  * 与 create_from_ini 共用 alloc+runtime_boot，区别只在配置来源。 */
-zcs_server *zcs_server_create(const zcs_config *cfg)
+zms_server *zms_server_create(const zms_config *cfg)
 {
-    zcs_server *s = server_alloc();
+    zms_server *s = server_alloc();
     if (!s) {
         return NULL;
     }
     if (cfg) {
         s->cfg = *cfg;
     } else {
-        zcs_config_default(&s->cfg);
+        zms_config_default(&s->cfg);
     }
     if (server_runtime_boot(s, NULL) != ZN_OK) {
         free(s);
@@ -609,7 +619,7 @@ zcs_server *zcs_server_create(const zcs_config *cfg)
     return s;
 }
 
-void zcs_server_destroy(zcs_server *s)
+void zms_server_destroy(zms_server *s)
 {
     if (!s) {
         return;
@@ -627,9 +637,9 @@ void zcs_server_destroy(zcs_server *s)
     free(s);
 }
 
-/* hooks 必须在 start 之前设置：start_services 把它们拷进 zcs_media_events 后
+/* hooks 必须在 start 之前设置：start_services 把它们拷进 zms_media_events 后
  * 就固定了，start 之后再改不会生效（只影响下次 start）。 */
-int zcs_server_set_hooks(zcs_server *s, const zcs_server_hooks *hooks)
+int zms_server_set_hooks(zms_server *s, const zms_server_hooks *hooks)
 {
     if (!s) {
         return -1;
@@ -644,7 +654,7 @@ int zcs_server_set_hooks(zcs_server *s, const zcs_server_hooks *hooks)
     return 0;
 }
 
-zn_err_t zcs_server_start(zcs_server *s)
+zn_err_t zms_server_start(zms_server *s)
 {
     zn_err_t err;
 
@@ -670,21 +680,21 @@ zn_err_t zcs_server_start(zcs_server *s)
     s->stop_flag = 0;
 
     {
-        zcs_media_server_ports ports;
+        zms_media_server_ports ports;
         server_fill_ports(s, &ports);
-        zcs_web_api_note_boot();
+        zms_web_api_note_boot();
         zn_info("Zero Cloud Storage (ZCS) started (poller_pool=%u)", s->poller_count);
 #ifdef _WIN32
         zn_info("process pid=%lu", (unsigned long)GetCurrentProcessId());
 #endif
         zn_info("Listen RTMP=%u RTSP=%u HTTP=%u", ports.rtmp, ports.rtsp, ports.http);
-        zcs_media_events_set_server_ports(&ports);
-        zcs_media_source_log_registry(&ports);
+        zms_media_events_set_server_ports(&ports);
+        zms_media_source_log_registry(&ports);
     }
     return ZN_OK;
 }
 
-void zcs_server_stop(zcs_server *s)
+void zms_server_stop(zms_server *s)
 {
     if (!s) {
         return;
@@ -696,10 +706,10 @@ void zcs_server_stop(zcs_server *s)
     }
 }
 
-/* 只请求停止（置标志），由 zcs_server_run 的循环感知并优雅关闭；与
- * zcs_server_stop 的区别是后者会立即同步停掉服务。给外部（如另一个线程）
+/* 只请求停止（置标志），由 zms_server_run 的循环感知并优雅关闭；与
+ * zms_server_stop 的区别是后者会立即同步停掉服务。给外部（如另一个线程）
  * 一个线程安全的“请停”入口。 */
-void zcs_server_request_stop(zcs_server *s)
+void zms_server_request_stop(zms_server *s)
 {
     if (s) {
         s->stop_flag = 1;
@@ -708,20 +718,20 @@ void zcs_server_request_stop(zcs_server *s)
 
 /* 注册进程信号。SIGTERM/SIGINT 请求停止；SIGHUP 重开日志文件（logrotate 的
  * 常用约定：切分后发 HUP 让进程重开句柄）；SIGPIPE 忽略（见下方）。 */
-void zcs_server_install_default_signals(zcs_server *s)
+void zms_server_install_default_signals(zms_server *s)
 {
     g_signal_server = s;
 #if defined(_WIN32)
-    SetConsoleCtrlHandler(zcs_server_win_ctrl, TRUE);
+    SetConsoleCtrlHandler(zms_server_win_ctrl, TRUE);
 #else
     {
         struct sigaction sa;
         sa.sa_flags = 0;
         sigemptyset(&sa.sa_mask);
-        sa.sa_handler = zcs_server_sig_stop;
+        sa.sa_handler = zms_server_sig_stop;
         sigaction(SIGTERM, &sa, NULL);
         sigaction(SIGINT, &sa, NULL);
-        sa.sa_handler = zcs_server_sig_hup;
+        sa.sa_handler = zms_server_sig_hup;
         sigaction(SIGHUP, &sa, NULL);
         /* 忽略 SIGPIPE：向已关闭的 socket 写会触发它，默认行为是杀进程。
          * 媒体服务器大量发生“对端先断”，必须靠 write 返回 EPIPE 自行处理。 */
@@ -730,7 +740,7 @@ void zcs_server_install_default_signals(zcs_server *s)
 #endif
 }
 
-void zcs_server_run(zcs_server *s, int seconds)
+void zms_server_run(zms_server *s, int seconds)
 {
     if (!s) {
         return;
@@ -753,20 +763,20 @@ void zcs_server_run(zcs_server *s, int seconds)
     }
 }
 
-const zcs_config *zcs_server_config(const zcs_server *s)
+const zms_config *zms_server_config(const zms_server *s)
 {
     return s ? &s->cfg : NULL;
 }
 
-int zcs_server_is_running(const zcs_server *s)
+int zms_server_is_running(const zms_server *s)
 {
     return s && s->started;
 }
 
-void zcs_server_print_endpoints(const zcs_server *s)
+void zms_server_print_endpoints(const zms_server *s)
 {
-    zcs_media_server_ports ports;
-    const zcs_config *cfg;
+    zms_media_server_ports ports;
+    const zms_config *cfg;
 
     if (!s || !s->started) {
         return;
@@ -776,8 +786,8 @@ void zcs_server_print_endpoints(const zcs_server *s)
 
     printf("Zero Cloud Storage (ZCS) running (log: %s)\r\n", cfg->general.log_file);
     if (s->proxy) {
-        printf("  [proxy] %s -> %s/%s\r\n", cfg->proxy.pull, zcs_live_pull_proxy_app(s->proxy),
-               zcs_live_pull_proxy_stream(s->proxy));
+        printf("  [proxy] %s -> %s/%s\r\n", cfg->proxy.pull, zms_live_pull_proxy_app(s->proxy),
+               zms_live_pull_proxy_stream(s->proxy));
     } else {
         printf("  [1] Publish:\r\n");
         if (s->rtmp) {
@@ -788,7 +798,7 @@ void zcs_server_print_endpoints(const zcs_server *s)
     }
     printf("  [2] Play:\r\n");
     if (s->proxy) {
-        zcs_media_source *psrc = zcs_live_pull_proxy_source(s->proxy);
+        zms_media_source *psrc = zms_live_pull_proxy_source(s->proxy);
         if (psrc) {
             print_play_urls(&ports, psrc);
         } else {

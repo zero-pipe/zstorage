@@ -16,10 +16,10 @@
  *   stop(channel_key)       -> 停代理、封口、释放；
  *   任务可重复 start（幂等），URL 变化会重建代理。
  */
-#ifndef ZCS_EGRESS_RECORDER_ZS_RECORD_TASK_H
-#define ZCS_EGRESS_RECORDER_ZS_RECORD_TASK_H
+#ifndef ZMS_EGRESS_RECORDER_ZS_RECORD_TASK_H
+#define ZMS_EGRESS_RECORDER_ZS_RECORD_TASK_H
 
-#include "zcs/zcs_export.h"
+#include "zms/zms_export.h"
 #include "zn/zn_errno.h"
 
 #include <stddef.h>
@@ -47,19 +47,19 @@ typedef struct zs_record_task_info {
  * @param pull_url     取流地址；NULL/空 时按配置兜底拼装 rtsp://<host>:<port>/live/<channel_key>
  * @return ZN_OK 已启动（或已在录）；ZN_ERR_INVALID 参数非法；ZN_ERR_STATE 存储未启用/池不可用
  */
-ZCS_API zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url);
+ZMS_API zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url);
 
 /** 停止并移除一个录制任务（幂等）：停代理、封口、释放录制器。 */
-ZCS_API void zcs_zs_record_stop(const char *channel_key);
+ZMS_API void zcs_zs_record_stop(const char *channel_key);
 
 /** 取任务信息；找到返回 1，否则 0。 */
-ZCS_API int zcs_zs_record_get(const char *channel_key, zs_record_task_info *out);
+ZMS_API int zcs_zs_record_get(const char *channel_key, zs_record_task_info *out);
 
 /** 任务总数。 */
-ZCS_API uint32_t zs_record_task_count(void);
+ZMS_API uint32_t zs_record_task_count(void);
 
 /** 按索引取任务信息（遍历用）；越界返回 0。 */
-ZCS_API int zs_record_task_at(uint32_t idx, zs_record_task_info *out);
+ZMS_API int zs_record_task_at(uint32_t idx, zs_record_task_info *out);
 
 /* ── 录像查询（按通道 + 时间）─────────────────────────────────────────────
  * 返回该通道在 [from_ms, to_ms] 内有重叠的已封口槽位段。channel_key 为 NULL/空
@@ -74,7 +74,7 @@ typedef struct zs_record_segment {
 } zs_record_segment;
 
 /** @return 写入 out 的条数（可能被 max 截断） */
-ZCS_API uint32_t zcs_zs_record_query(const char *channel_key, uint64_t from_ms, uint64_t to_ms,
+ZMS_API uint32_t zcs_zs_record_query(const char *channel_key, uint64_t from_ms, uint64_t to_ms,
                                      zs_record_segment *out, uint32_t max);
 
 /**
@@ -82,17 +82,17 @@ ZCS_API uint32_t zcs_zs_record_query(const char *channel_key, uint64_t from_ms, 
  * @param slots 槽位号数组
  * @return 删除的槽位数
  */
-ZCS_API uint32_t zcs_zs_record_delete(const uint32_t *slots, uint32_t n_slots);
+ZMS_API uint32_t zcs_zs_record_delete(const uint32_t *slots, uint32_t n_slots);
 
 /** 存储节点容量统计（容量/已用/槽位/空闲），供 node/status 使用。 */
-ZCS_API void zcs_zs_record_node_status(uint32_t *slots, uint32_t *free_slots, uint64_t *used_bytes,
+ZMS_API void zcs_zs_record_node_status(uint32_t *slots, uint32_t *free_slots, uint64_t *used_bytes,
                                        uint64_t *cap_bytes);
 
 /** 取某槽位的绝对文件路径（回放定位用）。@return 0 成功；-1 失败 */
-ZCS_API int zcs_zs_record_slot_path(uint32_t slot, char *out, size_t cap);
+ZMS_API int zcs_zs_record_slot_path(uint32_t slot, char *out, size_t cap);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* ZCS_EGRESS_RECORDER_ZS_RECORD_TASK_H */
+#endif /* ZMS_EGRESS_RECORDER_ZS_RECORD_TASK_H */

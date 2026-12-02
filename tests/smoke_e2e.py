@@ -32,9 +32,13 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def find_server_binary():
-    """在常见构建目录里找 zcs 可执行文件。"""
+    """在常见构建目录里找 zcs 可执行文件（ZCS_SERVER_BIN 可显式指定）。"""
     names = ["zcs.exe", "zcs"]
+    env_bin = os.environ.get("ZCS_SERVER_BIN", "")
+    if env_bin and os.path.isfile(env_bin):
+        return env_bin
     roots = [
+        os.path.join(REPO, "build-zms-link", "examples", "Release"),
         os.path.join(REPO, "build", "examples", "Release"),
         os.path.join(REPO, "build", "examples"),
         os.path.join(REPO, "build"),

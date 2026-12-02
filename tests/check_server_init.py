@@ -11,12 +11,14 @@ zcs_media_events_set() 注册 poller；删掉后录像与回放都拿不到 poll
 import re
 import sys
 
-# server_start_services() 中必须直接出现的初始化调用。
+# server_runtime_boot() 中必须直接出现的初始化调用（收口后调用 zms_* API）。
+# 保留旧名以兼容尚未切换的历史分支配置。
 REQUIRED_CALLS = (
-    ("zcs_media_events_set(", "全局 events poller（录像/回放依赖）"),
-    ("zcs_media_events_set_continue_push_ms(", "断流保留时长"),
-    ("zcs_auth_init(", "鉴权配置"),
-    ("zcs_webhook_init(", "平台回调"),
+    (("zms_media_events_set(", "zcs_media_events_set("), "全局 events poller（录像/回放依赖）"),
+    (("zms_media_events_set_continue_push_ms(", "zcs_media_events_set_continue_push_ms("),
+     "断流保留时长"),
+    (("zms_auth_init(", "zcs_auth_init("), "鉴权配置"),
+    (("zms_webhook_init(", "zcs_webhook_init("), "平台回调"),
 )
 
 
@@ -49,9 +51,9 @@ def main():
     body = text[start:end]
 
     bad = 0
-    for call, desc in REQUIRED_CALLS:
-        if call not in body:
-            print(f"FAIL: server_start_services() 缺少 {call}  # {desc}", file=sys.stderr)
+    for calls, desc in REQUIRED_CALLS:
+        if not any(call in body for call in calls):
+            print(f"FAIL: server_start_services() 缺少 {calls[0]}  # {desc}", file=sys.stderr)
             bad += 1
     if bad:
         return 1

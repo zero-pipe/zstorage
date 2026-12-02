@@ -1,5 +1,5 @@
-#ifndef ZCS_EGRESS_RECORDER_EGRESS_ZS_RECORDER_H
-#define ZCS_EGRESS_RECORDER_EGRESS_ZS_RECORDER_H
+#ifndef ZMS_EGRESS_RECORDER_EGRESS_ZS_RECORDER_H
+#define ZMS_EGRESS_RECORDER_EGRESS_ZS_RECORDER_H
 
 /**
  * @file egress_zs_recorder.h
@@ -18,9 +18,9 @@
  *     影响）。要支持 AAC 需给 ps_muxer_add_stream 传 AudioSpecificConfig。
  *   - 一个槽位只对应一路流；同一流名的重连会另开新槽位，时间上连续。
  */
-#include "zcs/core/stream/hub.h"
-#include "zcs/ops/config/config.h"
-#include "zcs/zcs_export.h"
+#include "zms/core/stream/hub.h"
+#include "zms/ops/config/config.h"
+#include "zms/zms_export.h"
 #include "zn/zn_errno.h"
 
 #ifdef __cplusplus
@@ -31,38 +31,38 @@ extern "C" {
  * 应用 [storage] 配置；enable 非 0 时注册"推流即录制"钩子。
  * 应在服务器启动阶段调用一次（此时 poller 还没起来，钩子在真正开录时才取 poller）。
  */
-ZCS_API void zcs_zs_recorder_configure(const zcs_storage_config *cfg);
+ZMS_API void zcs_zs_recorder_configure(const zms_storage_config *cfg);
 
 /**
  * 为某一路媒体源启动云存储录制（幂等；未启用时直接返回 OK）。
  * @param channel_key 业务主键（设备内码_通道内码），写入槽位头作为回放检索键；
  *                    为 NULL/空 时回落到 "<app>/<stream>"。
  */
-ZCS_API zn_err_t zcs_zs_recorder_start(zcs_media_source *src, const char *channel_key);
+ZMS_API zn_err_t zcs_zs_recorder_start(zms_media_source *src, const char *channel_key);
 
 /** 停止某一路的录制：刷盘 + 封口 + 释放。幂等。 */
-ZCS_API void zcs_zs_recorder_stop(zcs_media_source *src);
+ZMS_API void zcs_zs_recorder_stop(zms_media_source *src);
 
 /** 是否启用。 */
-ZCS_API int zcs_zs_recorder_enabled(void);
+ZMS_API int zcs_zs_recorder_enabled(void);
 
 /**
  * 槽位池统计（运维/接口用）。任一出参可为 NULL。未启用时全部为 0。
  * @param used_bytes 已占用字节（含已封口与正在写）
  * @param capacity   池容量字节
  */
-ZCS_API void zcs_zs_recorder_stats(uint32_t *slots, uint32_t *free_slots, uint64_t *used_bytes,
+ZMS_API void zcs_zs_recorder_stats(uint32_t *slots, uint32_t *free_slots, uint64_t *used_bytes,
                                    uint64_t *capacity);
 
 /** 取槽位池句柄（借用，供录像查询层按 stream+时间检索）；未就绪返回 NULL。 */
 struct zs_pool;
-ZCS_API struct zs_pool *zcs_zs_recorder_pool(void);
+ZMS_API struct zs_pool *zcs_zs_recorder_pool(void);
 
 /** 取当前存储配置（借用只读指针；供任务层拼兜底拉流 URL）。 */
-ZCS_API const zcs_storage_config *zcs_zs_recorder_config(void);
+ZMS_API const zms_storage_config *zcs_zs_recorder_config(void);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* ZCS_EGRESS_RECORDER_EGRESS_ZS_RECORDER_H */
+#endif /* ZMS_EGRESS_RECORDER_EGRESS_ZS_RECORDER_H */

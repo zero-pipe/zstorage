@@ -1,8 +1,7 @@
-# ZCS automated tests. Enable with -DZCS_BUILD_TESTS=ON.
+# ZCS automated tests (收口后)。
 #
-# Tests are plain C executables returning 0 on success, 1 on failure,
-# registered with CTest. Keep them free of network ports and filesystem
-# side effects unless a fixture directory is provided explicitly.
+# 公共流媒体栈单测已由 zmedia-server（libzms）承担；这里只保留云存储业务
+# （槽位/时钟/配置/回放定位）与宿主集成门禁。
 
 function(zcs_add_test name)
     add_executable(${name} ${name}.c)
@@ -14,62 +13,10 @@ function(zcs_add_test name)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
-zcs_add_test(test_zbase)
-zcs_add_test(test_zbase_os)
-zcs_add_test(test_znet_tcp_shutdown)
-zcs_add_test(test_znet_tcp_timeout)
-zcs_add_test(test_byte_buf)
-zcs_add_test(test_poller_timer)
-zcs_add_test(test_auth_token)
-zcs_add_test(test_http_parser)
-zcs_add_test(test_sink_pull)
-zcs_add_test(test_vod_buffer)
-zcs_add_test(test_proto_msg)
-zcs_add_test(test_amf_args)
-zcs_add_test(test_gop_trim)
-zcs_add_test(test_gop_clear_race)
-zcs_add_test(test_dns_cache)
+# 云存储业务单测
 zcs_add_test(test_zstorage_slot)
 zcs_add_test(test_zstorage_pool)
 zcs_add_test(test_zs_clock)
-zcs_add_test(test_rtsp_splitter)
-zcs_add_test(test_core_smoke)
-zcs_add_test(test_zm_core)
-zcs_add_test(test_bridge)
-zcs_add_test(test_rtp_port)
-zcs_add_test(test_rtmp_handshake)
-zcs_add_test(test_zm_flv)
-zcs_add_test(test_zm_flv_file)
-target_compile_definitions(test_zm_flv_file PRIVATE
-    ZCS_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
-zcs_add_test(test_zm_rtp)
-zcs_add_test(test_zm_mpeg)
-zcs_add_test(test_zm_mov)
-target_compile_definitions(test_zm_mov PRIVATE
-    ZCS_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
-zcs_add_test(test_zm_mkv)
-target_compile_definitions(test_zm_mkv PRIVATE
-    ZCS_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
-zcs_add_test(test_zm_mov_write)
-zcs_add_test(test_zm_ts_file)
-target_compile_definitions(test_zm_ts_file PRIVATE
-    ZCS_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
-zcs_add_test(test_zm_sdp)
-zcs_add_test(test_g711_mute_audio)
-zcs_add_test(test_base64)
-zcs_add_test(test_egress_clock)
-zcs_add_test(test_egress_pacing)
-zcs_add_test(test_http_request_reader)
-zcs_add_test(test_config_ini)
-target_compile_definitions(test_config_ini PRIVATE
-    ZCS_CONFIG_INI="${PROJECT_SOURCE_DIR}/conf/config.ini")
-# WebRTC 关闭时 srtp 符号不参与链接，跳过该测试目标。
-if (ZCS_ENABLE_WEBRTC)
-    zcs_add_test(test_webrtc_rtcp)
-endif ()
-zcs_add_test(test_zm_mkv_write)
-zcs_add_test(test_vod_source_open_race)
-zcs_add_test(test_vod_open_fail_churn)
 
 # 错误码风格检查（docs/stream-pipeline.md 第 7.1 节）：
 # zn_err_t 函数不得 return -1（-1 == ZN_ERR_NOMEM）。
@@ -96,5 +43,13 @@ if(ZN_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
                      ${PROJECT_SOURCE_DIR}/tests/smoke_e2e.py)
     set_tests_properties(smoke_e2e PROPERTIES
         LABELS "integration"
-        TIMEOUT 120)
+        TIMEOUT 120
+        ENVIRONMENT "ZCS_SERVER_BIN=$<TARGET_FILE:zcs-cli>")
+    add_test(NAME zs_record_playback_e2e
+             COMMAND ${Python3_EXECUTABLE}
+                     ${PROJECT_SOURCE_DIR}/tests/zs_record_playback_e2e.py)
+    set_tests_properties(zs_record_playback_e2e PROPERTIES
+        LABELS "integration"
+        TIMEOUT 180
+        ENVIRONMENT "ZCS_SERVER_BIN=$<TARGET_FILE:zcs-cli>;FFMPEG=E:/13_zero/tools/ffmpeg/bin/ffmpeg.exe;FFPROBE=E:/13_zero/tools/ffmpeg/bin/ffprobe.exe")
 endif()

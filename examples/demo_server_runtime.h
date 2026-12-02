@@ -9,7 +9,7 @@
  *   SIGTERM / SIGINT  → 设置 g_zcs_stop = 1，wait() 返回，进程优雅退出
  *   SIGHUP            → reopen 日志文件（配合 logrotate 使用）
  */
-#include "zcs/ops/config/config.h"
+#include "zms/ops/config/config.h"
 #include "zn/poller/poller_pool.h"
 #include "zn/zn_errno.h"
 
@@ -25,7 +25,7 @@ typedef struct zcs_demo_server_args {
 } zcs_demo_server_args;
 
 typedef struct zcs_demo_server_runtime {
-    zcs_config cfg;
+    zms_config cfg;
     zn_poller_pool *poller_pool;
     zn_poller *main_poller;
     unsigned poller_count;
