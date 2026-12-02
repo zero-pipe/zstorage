@@ -2,6 +2,7 @@
 
 set(ZCS_BUSINESS_SOURCES
     # 槽位池 / PS 写入 / 时钟 / 配置 / 回放定位
+    src/config/zs_settings.c
     src/storage/zs_clock.c
     src/storage/zs_slot.c
     src/storage/zs_pool.c
@@ -14,12 +15,13 @@ set(ZCS_BUSINESS_SOURCES
     # .zslot 回放 demuxer
     src/media/container/zslot/zslot_demuxer.c
     # 平台 API（录制/回放）
+    src/host/zs_webapi.c
+    src/host/zs_storage_hook.c
     src/ops/api/webapi/webapi_zs_record.c
     src/ops/api/webapi/webapi_zs_playback.c
     src/ops/api/webapi/webapi_zs_host.c
     src/ops/api/webapi/webapi_http_handler.c
-    # 回放 FLV/WS-FLV 路由
-    src/session/http/flv_vod.c
+    # 回放 FLV/WS-FLV 路由由安装版 libzms 原生提供（zstorage 不再复制会话实现）
     # 组合根（server / hook 装配）
     src/ops/server/zcs_server.c
 )

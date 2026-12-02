@@ -19,7 +19,7 @@
  *   - 一个槽位只对应一路流；同一流名的重连会另开新槽位，时间上连续。
  */
 #include "zms/core/stream/hub.h"
-#include "zms/ops/config/config.h"
+#include "zcs/config/zs_settings.h"
 #include "zms/zms_export.h"
 #include "zn/zn_errno.h"
 
@@ -31,7 +31,7 @@ extern "C" {
  * 应用 [storage] 配置；enable 非 0 时注册"推流即录制"钩子。
  * 应在服务器启动阶段调用一次（此时 poller 还没起来，钩子在真正开录时才取 poller）。
  */
-ZMS_API void zcs_zs_recorder_configure(const zms_storage_config *cfg);
+ZMS_API void zcs_zs_recorder_configure(const zs_settings *cfg);
 
 /**
  * 为某一路媒体源启动云存储录制（幂等；未启用时直接返回 OK）。
@@ -59,7 +59,7 @@ struct zs_pool;
 ZMS_API struct zs_pool *zcs_zs_recorder_pool(void);
 
 /** 取当前存储配置（借用只读指针；供任务层拼兜底拉流 URL）。 */
-ZMS_API const zms_storage_config *zcs_zs_recorder_config(void);
+ZMS_API const zs_settings *zcs_zs_recorder_config(void);
 
 #ifdef __cplusplus
 }

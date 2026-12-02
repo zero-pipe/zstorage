@@ -13,7 +13,8 @@
  * 拖动进度条由客户端 stop + start(start=<段内偏移>) 重建会话，不提供运行中 seek：
  * 正在出流的会话 reader 由各自 poller 驱动，跨线程改其 demux/fifo 不安全。
  */
-#include "host/webapi_host.h"
+#include "host/zs_webapi.h"
+#include "zms/ops/api/webapi/webapi.h"
 #include "zms/vod/io/source.h"
 #include "zms/core/event.h"
 #include "zms/core/stream/hub.h"
@@ -24,7 +25,7 @@
 #include <string.h>
 
 // 查找回放 VOD 源，兼容规范名（open 时流名会被规范化加后缀）。
-static zms_media_source *zs_find_playback_src(const zms_webapi_query_map *q, const char *app)
+static zms_media_source *zs_find_playback_src(const zs_query *q, const char *app)
 {
     zms_media_source *src;
 
@@ -44,7 +45,7 @@ static zms_media_source *zs_find_playback_src(const zms_webapi_query_map *q, con
     return src;
 }
 
-size_t webapi_handle_zs_playback_start(const zms_webapi_query_map *q, char *body, size_t body_cap,
+size_t webapi_handle_zs_playback_start(const zs_query *q, char *body, size_t body_cap,
                                        int *http_status)
 {
     zms_media_source *src;
@@ -59,7 +60,7 @@ size_t webapi_handle_zs_playback_start(const zms_webapi_query_map *q, char *body
     *http_status = 200;
     slot_src = q->slot[0] ? q->slot : q->slots;
     if (!slot_src[0]) {
-        return webapi_respond_json(ZMS_API_INVALID_ARGS, "missing slot", NULL, body, body_cap);
+        return zs_respond_json(ZMS_API_INVALID_ARGS, "missing slot", NULL, body, body_cap);
     }
     slot = (uint32_t)strtoul(slot_src, NULL, 10);
     app = q->app[0] ? q->app : "playback";
@@ -71,11 +72,11 @@ size_t webapi_handle_zs_playback_start(const zms_webapi_query_map *q, char *body
         snprintf(stream, sizeof(stream), "ps_%u", slot);
     }
     if (zcs_zs_record_slot_path(slot, path, sizeof(path)) != 0) {
-        return webapi_respond_json(ZMS_API_NOT_FOUND, "slot not found", NULL, body, body_cap);
+        return zs_respond_json(ZMS_API_NOT_FOUND, "slot not found", NULL, body, body_cap);
     }
     src = zms_vod_source_open_vhost(q->vhost, app, stream, path, zms_media_events_poller());
     if (!src) {
-        return webapi_respond_json(ZMS_API_OTHER_FAILED, "open slot failed", NULL, body, body_cap);
+        return zs_respond_json(ZMS_API_OTHER_FAILED, "open slot failed", NULL, body, body_cap);
     }
     if (q->start[0]) {
         start_ms = (uint64_t)strtoull(q->start, NULL, 10);
@@ -94,7 +95,7 @@ size_t webapi_handle_zs_playback_start(const zms_webapi_query_map *q, char *body
                             (unsigned long long)dur);
 }
 
-size_t webapi_handle_zs_playback_stop(const zms_webapi_query_map *q, char *body, size_t body_cap,
+size_t webapi_handle_zs_playback_stop(const zs_query *q, char *body, size_t body_cap,
                                       int *http_status)
 {
     zms_media_source *src;
@@ -103,11 +104,11 @@ size_t webapi_handle_zs_playback_stop(const zms_webapi_query_map *q, char *body,
     *http_status = 200;
     app = q->app[0] ? q->app : "playback";
     if (!q->stream[0]) {
-        return webapi_respond_json(ZMS_API_INVALID_ARGS, "missing stream", NULL, body, body_cap);
+        return zs_respond_json(ZMS_API_INVALID_ARGS, "missing stream", NULL, body, body_cap);
     }
     src = zs_find_playback_src(q, app);
     if (src && zms_media_source_is_vod(src)) {
         zms_vod_source_stop(src);
     }
-    return webapi_respond_json(ZMS_API_SUCCESS, "success", NULL, body, body_cap);
+    return zs_respond_json(ZMS_API_SUCCESS, "success", NULL, body, body_cap);
 }

@@ -17,6 +17,7 @@ import urllib.request
 RTMP_PORT = 1937
 HTTP_PORT = 8098
 CHANNEL = "e2ech"
+SOURCE = "e2esrc"
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -144,11 +145,12 @@ def main():
             [ffmpeg, "-hide_banner", "-loglevel", "error", "-re",
              "-f", "lavfi", "-i", "testsrc=size=320x240:rate=15",
              "-c:v", "libx264", "-preset", "ultrafast", "-g", "15",
-             "-f", "flv", f"rtmp://127.0.0.1:{RTMP_PORT}/live/{CHANNEL}"],
+             "-f", "flv", f"rtmp://127.0.0.1:{RTMP_PORT}/live/{SOURCE}"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)
+        # 录制通道名与源流名必须不同：若拉自身同名流，proxy 注册会 kick 掉推流端。
         r = api("/index/api/zstorage/record/start", channel=CHANNEL,
-                url=f"rtmp://127.0.0.1:{RTMP_PORT}/live/{CHANNEL}")
+                url=f"rtmp://127.0.0.1:{RTMP_PORT}/live/{SOURCE}")
         if r.get("code") != 0:
             print("FAIL: record/start:", r)
             return 1
@@ -156,9 +158,8 @@ def main():
         pusher.terminate()
         pusher.wait(timeout=10)
         pusher = None
-        # 拉流代理把 URL 前缀并入 channel key（live/e2ech&url=rtmp://host:port）。
-        channel_key = f"{CHANNEL}&url=rtmp://127.0.0.1:{RTMP_PORT}"
-        api("/index/api/zstorage/record/stop", channel=channel_key)
+        # query 参数解码修复后，channel 就是原始通道名，不再混入 url。
+        api("/index/api/zstorage/record/stop", channel=CHANNEL)
         time.sleep(1.0)
 
         now = int(time.time() * 1000)

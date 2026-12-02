@@ -9,9 +9,9 @@
 #include "storage/zs_config.h"
 #include "storage/zs_pool.h"
 #include "storage/zs_writer.h"
+#include "host/zs_storage_hook.h"
 #include "zms/core/event.h"
 #include "zms/core/gop/queue.h"
-#include "zms/ops/api/webhook/webhook_client.h"
 #include "zms/media/codec/h264/h264_es.h"
 #include "zms/media/codec/h264/h264_over_rtmp.h"
 #include "zms/media/codec/h265/h265_es.h"
@@ -58,7 +58,7 @@ typedef struct zs_recorder {
 } zs_recorder;
 
 static struct {
-    zms_storage_config cfg;
+    zs_settings cfg;
     zs_pool *pool;
     zb_mutex *mu; /* 保护 pool 懒创建 */
     int enabled;
@@ -371,11 +371,13 @@ static void rec_report_sealed(uint32_t slot_id)
         bytes = off > start ? off - start : 0;
         zs_slot_close(s);
     }
-    zms_webhook_on_record_ps(info.stream, slot_id, (int64_t)info.seg_start_ms,
-                             (int64_t)info.seg_end_ms,
-                             (int64_t)(info.seg_end_ms - info.seg_start_ms), (int64_t)bytes,
-                             "", 2);
-}
+    {
+        char locator[32];
+
+        snprintf(locator, sizeof(locator), "slot:%u", slot_id);
+        zs_storage_hook_on_record_object(info.stream, 1, locator, (int64_t)info.seg_start_ms,
+                                         (int64_t)info.seg_end_ms, (int64_t)bytes, 2);
+    }}
 
 static void rec_pump(zs_recorder *r)
 {
@@ -625,7 +627,7 @@ void zcs_zs_recorder_stop(zms_media_source *src)
 
 /* ── 配置与查询 ─────────────────────────────────────────────────────────── */
 
-void zcs_zs_recorder_configure(const zms_storage_config *cfg)
+void zcs_zs_recorder_configure(const zs_settings *cfg)
 {
     if (!cfg) {
         return;
@@ -637,8 +639,8 @@ void zcs_zs_recorder_configure(const zms_storage_config *cfg)
     }
     g_zs.enabled = cfg->enable ? 1 : 0;
     if (g_zs.enabled) {
-        zn_info("[zs] 云存储已启用 dir=%s capacity=%dGB retention=%dd", cfg->dir, cfg->capacity_gb,
-                cfg->retention_days);
+        zn_info("[zs] 云存储已启用 dir=%s capacity=%lluGB retention=%dd", cfg->dir,
+                (unsigned long long)cfg->capacity_gb, cfg->retention_days);
         /* 启动即打开池：扫描目录、恢复上次未封口的槽位、按保留期回收，
          * 不必等到第一路录制才开始自愈。 */
         (void)zs_pool_get();
@@ -674,7 +676,7 @@ zs_pool *zcs_zs_recorder_pool(void)
     return g_zs.pool;
 }
 
-const zms_storage_config *zcs_zs_recorder_config(void)
+const zs_settings *zcs_zs_recorder_config(void)
 {
     return &g_zs.cfg;
 }

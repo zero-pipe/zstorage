@@ -14,6 +14,8 @@
 #include "zms/pull/proxy.h"
 #include "zms/ops/api/webhook/webhook_client.h"
 #include "zms/egress/recorder/egress_mp4_recorder.h"
+#include "zcs/config/zs_settings.h"
+#include "host/zs_storage_hook.h"
 #include "zcs/egress/recorder/egress_zs_recorder.h"
 #include "zcs/egress/recorder/zs_record_task.h"
 #include "zms/ops/config/pull_ssl.h"
@@ -64,6 +66,7 @@ extern const zms_container_demuxer_ops zms_container_zslot_ops;
 
 struct zms_server {
     zms_config cfg;
+    zs_settings zs_cfg;
     zn_poller_pool *poller_pool;
     zn_poller *main_poller;
     unsigned poller_count;
@@ -198,7 +201,8 @@ static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
     /* 回放纯 RTSP：DESCRIBE 时按 stream 末尾数字定位槽位文件，直接打开 .zslot 源。 */
     zms_vod_set_slot_resolver(zms_server_slot_path_resolver);
     zms_mp4_recorder_configure(&s->cfg.record);
-    zcs_zs_recorder_configure(&s->cfg.storage);
+    zcs_zs_recorder_configure(&s->zs_cfg);
+    zs_storage_hook_configure(&s->zs_cfg);
     zms_buf_pool_init(&s->cfg);
     /* 0 会让所有异步 IO 退化到 poller 线程上同步执行：强制至少 1 个线程。 */
     zms_vod_thread_pool_init(s->cfg.general.vod_work_threads > 0 ? s->cfg.general.vod_work_threads
@@ -490,9 +494,8 @@ static zn_err_t server_start_services(zms_server *s)
         server_fill_ports(s, &ports);
         zms_webhook_server_started(cfg, &ports);
         zms_webhook_start_keepalive(cfg, &ports);
-        /* 云存储节点独立自注册与心跳（与取流节点分离，供平台登记独立存储节点）。 */
-        zms_webhook_storage_started(cfg, &ports);
-        zms_webhook_start_storage_keepalive(cfg, &ports);
+        /* 云存储节点独立自注册与心跳（载荷/URL 由 zstorage 自己维护）。 */
+        zs_storage_hook_start(ports.http, ports.rtsp);
     }
 
     return ZN_OK;
@@ -540,6 +543,7 @@ static void server_stop_services(zms_server *s)
 {
     /* 关闭顺序与启动大致相反：先停 webhook/auth 等中间层，最后才停底层监听
      * （RTSP/HTTP/RTMP）与事件系统。 */
+    zs_storage_hook_stop();
     zms_webhook_fini();
     zms_auth_fini();
     zms_live_pull_proxy_destroy(s->proxy);
@@ -584,12 +588,14 @@ zms_server *zms_server_create_from_ini(const char *config_path, const char *log_
     /* 先取默认配置再覆盖 ini：保证 ini 里缺省的项都有合理默认值。
      * ini 解析失败是硬错误（用户显式给了路径却读不了，不能静默用默认）。 */
     zms_config_default(&s->cfg);
+    zs_settings_default(&s->zs_cfg);
     if (config_path && config_path[0]) {
         if (zms_config_load_ini(&s->cfg, config_path) != ZN_OK) {
             fprintf(stderr, "failed to load config: %s\r\n", config_path);
             free(s);
             return NULL;
         }
+        (void)zs_settings_load_ini(&s->zs_cfg, config_path);
     }
 
     if (server_runtime_boot(s, log_override) != ZN_OK) {
@@ -612,6 +618,7 @@ zms_server *zms_server_create(const zms_config *cfg)
     } else {
         zms_config_default(&s->cfg);
     }
+    zs_settings_default(&s->zs_cfg);
     if (server_runtime_boot(s, NULL) != ZN_OK) {
         free(s);
         return NULL;

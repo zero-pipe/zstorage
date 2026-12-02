@@ -93,7 +93,7 @@ static void task_on_error(zn_err_t err, void *user)
 
 static void task_build_default_url(const char *channel_key, char *out, size_t cap)
 {
-    const zms_storage_config *cfg = NULL;
+    const zs_settings *cfg = NULL;
     const char *host = "127.0.0.1";
     int port = 554;
 

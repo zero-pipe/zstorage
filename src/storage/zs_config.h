@@ -10,7 +10,7 @@
 
 #include "storage/zs_pool.h"
 #include "storage/zs_writer.h"
-#include "zms/ops/config/config.h"
+#include "zcs/config/zs_settings.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,10 +21,10 @@ extern "C" {
 #define ZS_GB (1024ULL * ZS_MB)
 
 /** [storage] -> zs_pool_opts（0/负值按默认值处理）。 */
-void zs_pool_opts_from_config(zs_pool_opts *out, const zms_storage_config *cfg);
+void zs_pool_opts_from_config(zs_pool_opts *out, const zs_settings *cfg);
 
 /** [storage] -> zs_writer_opts，绑定到一个通道。 */
-void zs_writer_opts_from_config(zs_writer_opts *out, const zms_storage_config *cfg, zs_pool *pool,
+void zs_writer_opts_from_config(zs_writer_opts *out, const zs_settings *cfg, zs_pool *pool,
                                 uint32_t channel_id, const char *stream);
 
 #ifdef __cplusplus
