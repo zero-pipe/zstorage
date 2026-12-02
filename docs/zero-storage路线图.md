@@ -277,6 +277,7 @@ pump 每次读 192KB 喂 PS demuxer；seek 用 `zs_slot_find(<=target)` 定位�
 录制任务、录像对象、删除队列持久化在本地 SQLite（`[db] path`，WAL）：
 - `record/start` 先以 `want=1` 落库再建拉流代理；`record/stop` 置 `want=0`；
 - 进程崩溃/重启后，`auto_resume=1` 时按 `want=1` 自动重建拉流与录制，已写槽位先封口入 DB；
+  MP4 丢弃未完成 `.part`、已封口文件补登，fMP4 以带 `index.m3u8` 的会话目录补登；
 - 显式 stop 的任务不会被恢复；`auto_resume=0` 时仅标记 interrupted，等平台重下发。
 平台侧原有“收到 `on_storage_started` 清陈旧 active 并重建任务”的逻辑保留为兼容/兜底，但不再是恢复的唯一路径。
 
@@ -308,7 +309,10 @@ pump 每次读 192KB 喂 PS demuxer；seek 用 `zs_slot_find(<=target)` 定位�
 - **M1 录制**：主动拉流任务表、PS 复用、聚合写/切槽、默认 zms 拉流。
 - **M2 回放**：纯 RTSP URL、VOD 源打开幂等/串行、拖动同会话 seek、停止引用守卫、销毁回投 poller（修复拖动期 UAF）。
 - **M3 网页出口（VOD）**：HTTP-FLV + WS-FLV 录像回放（`start/end` 段内相对毫秒，T±10s 场景）。
-- **平台协同**：`on_storage_started` 触发旁路录制重建，解决重启不续录。
+- **M4 解耦与三格式**：zstorage 只依赖 zms 公共头；zms 移除录制业务；SQLite 本地权威
+  （任务/对象/删除队列）与启动对账/自动续录；PS / MP4 / fMP4 三种录制及按对象回放删除；
+  MP4/fMP4 保留期回收。
+- **平台协同**：`on_storage_started` 触发旁路录制重建，解决重启不续录（本地自动续录为兜底）。
 
 ### 9.2 下一步（按需）
 | 项 | 内容 | 风险 |
@@ -331,7 +335,7 @@ pump 每次读 192KB 喂 PS demuxer；seek 用 `zs_slot_find(<=target)` 定位�
 - 不把 ONVIF/SDK 协议栈内嵌进 zstorage；控制面留平台。
 - 不做跨节点分布式文件系统；集群靠平台按通道分片 + 回放 URL 定向持槽位节点。
 - 不改回放协议为运行中跨会话 seek（同会话 Range 或重连定位）。
-- 不把 PS 改 MP4、不改上游 zmedia-server 的 MP4 录制。
+- PS 槽位格式保持稳定；MP4/fMP4 走文件分段，不反向依赖 zmedia-server 的录制实现。
 
 ---
 

@@ -97,7 +97,7 @@ enable_rtmp=1
 enable_rtsp=0
 enable_srt=0
 enable_hls=0
-enable_audio=0
+enable_audio=1
 
 [storage]
 enable=1
@@ -124,7 +124,9 @@ def start_pusher(ffmpeg):
     return subprocess.Popen(
         [ffmpeg, "-hide_banner", "-loglevel", "error", "-re",
          "-f", "lavfi", "-i", "testsrc=size=320x240:rate=15",
+         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
          "-c:v", "libx264", "-preset", "ultrafast", "-g", "15",
+         "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "64k",
          "-f", "flv", f"rtmp://127.0.0.1:{RTMP_PORT}/live/{SOURCE}"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -149,6 +151,13 @@ def record_format(fmt):
     if not segs:
         raise RuntimeError("format=%s 无录像对象" % fmt)
     return segs[-1]
+
+
+def probe_streams(ffprobe, path):
+    out = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", path],
+        capture_output=True, text=True, timeout=30)
+    return [ln.strip() for ln in out.stdout.splitlines() if ln.strip()]
 
 
 def probe_packets(ffprobe, path):
@@ -194,7 +203,12 @@ def main():
         if not packets:
             print("FAIL: ffprobe 读不出 MP4:", loc)
             return 1
-        print(f"format=mp4 ok: object={seg['object']} bytes={seg['size']} packets={len(packets)}")
+        streams = probe_streams(ffprobe, loc)
+        if "video" not in streams or "audio" not in streams:
+            print("FAIL: MP4 缺少音视频轨:", streams, loc)
+            return 1
+        print(f"format=mp4 ok: object={seg['object']} bytes={seg['size']} "
+              f"packets={len(packets)} streams={streams}")
         r = api("/index/api/zstorage/playback/start", object=seg["object"],
                 app="playback", stream="fmtpb")
         if r.get("code") != 0:
@@ -246,7 +260,12 @@ def main():
             return 1
         print(f"format=fmp4 hls ok: playlist={len(playlist)} init={len(init_bytes)} "
               f"seg={len(seg_bytes)}")
-        print(f"format=fmp4 ok: object={seg['object']} segments={len(m4s)} packets={len(packets)}")
+        streams = probe_streams(ffprobe, m3u8)
+        if "video" not in streams or "audio" not in streams:
+            print("FAIL: fMP4 缺少音视频轨:", streams, loc)
+            return 1
+        print(f"format=fmp4 ok: object={seg['object']} segments={len(m4s)} "
+              f"packets={len(packets)} streams={streams}")
         r = api("/index/api/zstorage/record/delete", objects=str(seg["object"]))
         if r.get("code") != 0 or os.path.exists(loc):
             print("FAIL: fMP4 delete:", r, "exists=", os.path.exists(loc))

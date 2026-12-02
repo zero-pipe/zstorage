@@ -19,6 +19,7 @@ import urllib.request
 RTMP_PORT = 1938
 HTTP_PORT = 8099
 CHANNEL = "crashch"
+CHANNEL_MP4 = "crashmp4"
 SOURCE = "crashsrc"
 
 
@@ -49,12 +50,12 @@ def wait_api(tries=60):
     raise RuntimeError("server unreachable: %s" % last)
 
 
-def wait_query_segments(min_count, timeout=25):
+def wait_query_segments(channel, min_count, timeout=25):
     deadline = time.time() + timeout
     last = []
     while time.time() < deadline:
         try:
-            r = api("/index/api/zstorage/record/query", start=0,
+            r = api("/index/api/zstorage/record/query", channel=channel, start=0,
                     end=int(time.time() * 1000) + 2000)
             last = r.get("data", {}).get("segments", [])
             if len(last) >= min_count:
@@ -167,12 +168,16 @@ def main():
         wait_api()
         pusher = start_pusher(ffmpeg, work)
         time.sleep(1.0)
-        r = api("/index/api/zstorage/record/start", channel=CHANNEL,
-                url=f"rtmp://127.0.0.1:{RTMP_PORT}/live/{SOURCE}")
-        if r.get("code") != 0:
-            print("FAIL: record/start:", r)
-            return 1
-        time.sleep(5.0)
+        for ch, fmt in ((CHANNEL, ""), (CHANNEL_MP4, "2")):
+            params = {"channel": ch, "url": f"rtmp://127.0.0.1:{RTMP_PORT}/live/{SOURCE}"}
+            if fmt:
+                params["format"] = fmt
+            r = api("/index/api/zstorage/record/start", **params)
+            if r.get("code") != 0:
+                print("FAIL: record/start:", ch, r)
+                return 1
+        # 录够 6s：PS 与 MP4 都应至少封口一个对象（MP4 切段边界 2s）。
+        time.sleep(6.0)
 
         # 强杀（模拟掉电/崩溃）：不给收尾机会。
         kill_hard(pusher)
@@ -184,31 +189,38 @@ def main():
         # 重启：不启平台、不重发 record/start，应自动封口上次写入并恢复任务。
         server = start_server(binary, cfg, work)
         wait_api()
-        segs = wait_query_segments(1, timeout=15)
-        if not segs:
-            print("FAIL: 重启后没有恢复出已封口段")
-            return 1
-        print(f"crash recover: recovered segments={len(segs)} first_slot={segs[0]['slot']}")
+        recovered = {}
+        for ch in (CHANNEL, CHANNEL_MP4):
+            segs = wait_query_segments(ch, 1, timeout=15)
+            if not segs:
+                print(f"FAIL: 重启后 {ch} 没有恢复出已封口段")
+                return 1
+            recovered[ch] = segs
+            print(f"crash recover: {ch} recovered segments={len(segs)} "
+                  f"format={segs[0].get('format')} locator={segs[0].get('locator')}")
 
         r = api("/index/api/zstorage/record/list")
         items = r.get("data", {}).get("items", [])
-        if not any(it.get("channel") == CHANNEL for it in items):
-            print("FAIL: 任务未自动恢复:", r)
-            return 1
-        print("crash recover: task auto-resumed")
+        for ch in (CHANNEL, CHANNEL_MP4):
+            if not any(it.get("channel") == ch for it in items):
+                print(f"FAIL: 任务 {ch} 未自动恢复:", r)
+                return 1
+        print("crash recover: tasks auto-resumed")
 
         # 源恢复后应继续产生新段。
         pusher = start_pusher(ffmpeg, work)
-        segs = wait_query_segments(len(segs) + 1, timeout=25)
-        if len(segs) < 2:
-            print("FAIL: 自动续录未产生新段:", segs)
-            return 1
-        print(f"crash recover: continued recording, segments={len(segs)}")
+        for ch in (CHANNEL, CHANNEL_MP4):
+            segs = wait_query_segments(ch, len(recovered[ch]) + 1, timeout=25)
+            if len(segs) <= len(recovered[ch]):
+                print(f"FAIL: {ch} 自动续录未产生新段:", segs)
+                return 1
+            print(f"crash recover: {ch} continued recording, segments={len(segs)}")
 
-        r = api("/index/api/zstorage/record/stop", channel=CHANNEL)
-        if r.get("code") != 0:
-            print("FAIL: record/stop:", r)
-            return 1
+        for ch in (CHANNEL, CHANNEL_MP4):
+            r = api("/index/api/zstorage/record/stop", channel=ch)
+            if r.get("code") != 0:
+                print(f"FAIL: record/stop {ch}:", r)
+                return 1
         time.sleep(0.5)
 
         # 显式停止后强杀再重启：不应自动恢复该任务。

@@ -18,6 +18,7 @@ zcs_add_test(test_zstorage_slot)
 zcs_add_test(test_zstorage_pool)
 zcs_add_test(test_zs_clock)
 zcs_add_test(test_zs_db)
+zcs_add_test(test_zs_sink_gc)
 
 # 错误码风格检查（docs/stream-pipeline.md 第 7.1 节）：
 # zn_err_t 函数不得 return -1（-1 == ZN_ERR_NOMEM）。

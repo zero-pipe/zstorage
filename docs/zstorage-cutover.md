@@ -44,13 +44,13 @@ zstorage 独有行为通过注册钩子注入 libzms，默认不注册时 zms �
 
 ## 门禁
 
-- `ctest -C Release`：4 个存储单测（含 `test_zs_db`）+ 2 个静态检查 + `smoke_e2e` +
+- `ctest -C Release`：5 个存储单测（含 `test_zs_db`、`test_zs_sink_gc`）+ 2 个静态检查 + `smoke_e2e` +
   `zs_record_playback_e2e` + `zs_crash_recovery_e2e` + `zs_formats_e2e`。
 - `zs_record_playback_e2e.py`：真实 ffmpeg 推流 → `record/start/query` → VOD HTTP-FLV
   回放（ffprobe 校验 DTS 单调）→ `playback/stop` → `record/delete`；失败时保留 workdir
   并打印服务日志尾部。
-- `zs_crash_recovery_e2e.py`：录制中强杀进程 → 重启（不启动平台）→ 已写槽位封口可查 →
-  `want=1` 任务自动续录产生新段 → 显式 stop 后重启不再恢复。
+- `zs_crash_recovery_e2e.py`：PS 与 MP4 双通道录制中强杀进程 → 重启（不启动平台）→
+  已封口对象可查 → `want=1` 任务自动续录产生新段 → 显式 stop 后重启不再恢复。
 - `zs_formats_e2e.py`：format=2 写 MP4 并 ffprobe/HTTP-FLV 回放；format=3 写
   init+m4s+m3u8，ffprobe 校验 HLS、HTTP 拉取分片；按对象删除并确认文件清理。
 - 需要 `ffmpeg`/`ffprobe`，可用 `FFMPEG`/`FFPROBE` 环境变量指定；未安装时 SKIP。

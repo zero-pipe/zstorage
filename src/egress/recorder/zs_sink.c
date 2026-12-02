@@ -532,9 +532,7 @@ static int fmp4_open(zs_sink *s, uint64_t now_ms)
     char date[32];
     char stamp[32];
     char folder[ZS_SINK_PATH_MAX];
-    uint8_t *init = NULL;
     int n;
-    int init_len;
 
     wall_parts(now_ms, date, sizeof(date), stamp, sizeof(stamp));
     for (n = 0; n < 100; ++n) {
@@ -569,12 +567,7 @@ static int fmp4_open(zs_sink *s, uint64_t now_ms)
     s->end_ms = now_ms;
     zms_mux_av_timeline_reset(&s->timeline);
 
-    init = (uint8_t *)malloc(1024u * 1024u);
-    if (!init) {
-        return -1;
-    }
     /* 轨尚未建立，init 在首帧建轨后再落盘（见 fmp4_ensure_init）。 */
-    free(init);
     zn_info("[sink] fmp4 start %s", s->dir);
     return 0;
 }
@@ -749,6 +742,8 @@ int zs_sink_write_video(zs_sink *s, const zms_media_source *src, const uint8_t *
         s->start_ms = zms_wall_ms();
         s->end_ms = s->start_ms;
         zms_mux_av_timeline_lock_origin(&s->timeline, (uint32_t)dts_ms);
+        /* 音频配置通常随首帧已就绪：首帧就把音轨建好，避免 fMP4 init 落盘后再加轨。 */
+        (void)sink_add_audio(s, src);
         if (s->format == ZS_FMT_FMP4) {
             (void)fmp4_ensure_init(s);
         }
