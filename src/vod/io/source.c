@@ -607,6 +607,18 @@ zcs_media_source *zcs_vod_source_open_vhost(const char *vhost, const char *app,
         return NULL;
     }
 
+    /*
+     * 先完成绑定/同步预填，再把 reader 交给其它线程。
+     *
+     * bind_poller 内部会同步预填（mp4_prefill，耗时可达数十毫秒）。若在此之前
+     * 就 publish_ctx=reader 且 vod_opening=0，其它线程（典型：media poller 上的
+     * none_reader）此刻 reader_count/lane_ref 仍为 0，会把“还在预填”的 reader
+     * 当成无人使用的孤儿 stop/close 掉，预填线程随即踩已释放的 demux（实测崩在
+     * libmpeg mpeg4_h264_annexb_nalu）。在此阶段 vod_opening 仍为 1：unregister
+     * 会推迟，publisher_ctx 为 NULL：stop 也拿不到这个 reader。
+     */
+    zcs_vod_reader_bind_poller(reader, poller);
+
     /* 打开文件期间可能有别的线程抢先开好，这里再确认一次，输的一方只关自己的
      * reader，绝不覆盖共享的 publisher_ctx。 */
     zcs_media_source_registry_lock();
@@ -620,7 +632,6 @@ zcs_media_source *zcs_vod_source_open_vhost(const char *vhost, const char *app,
     src->publisher_kick = NULL;
     zcs_media_source_registry_unlock();
     zcs_media_event_publish(src, ZCS_ORIGIN_MP4_VOD);
-    zcs_vod_reader_bind_poller(reader, poller);
     zn_info("vod: started %s -> vhost=%s %s/%s", path, src->vhost, app, norm_stream);
     return src;
 }

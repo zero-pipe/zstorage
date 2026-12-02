@@ -21,6 +21,7 @@
 #include "zcs/media/container/flv/flv_index.h"
 #include "zcs/vod/io/flv_metadata.h"
 #include "zcs/util/buf_pool.h"
+#include "zb/os/atomic.h"
 #include "zn/util/log.h"
 #include "zn/util/timer.h"
 #include "zn/poller/poller.h"
@@ -99,7 +100,66 @@ struct zcs_vod_file_reader {
     int pump_hold;
     int closing;
     zcs_vod_flv_index *flv_index;
+    /* 并发诊断：本 reader 上"变更操作"（泵送/预填/seek）的进行中计数与来源。
+     * 正常不变量：同一 reader 的变更只在它绑定（或将要绑定）的 poller 线程上串行执行。
+     * depth>1 或 off-owner 都说明归属被破坏——正是我们把这类崩溃收口的依据。 */
+    volatile int32_t mut_depth;
+    const char *mut_site;
 };
+
+enum { MP4_MUT_TICK, MP4_MUT_PULL, MP4_MUT_PREFILL, MP4_MUT_SEEK, MP4_MUT_OPEN, MP4_MUT__N };
+static const char *const k_mp4_mut_names[MP4_MUT__N] = {"tick", "pull", "prefill", "seek",
+                                                        "open_prefill"};
+static volatile int32_t g_mp4_offowner_hits[MP4_MUT__N];
+static volatile int32_t g_mp4_race_hits;
+
+/* 进入一次会改 reader 状态的临界区。仅做诊断，不改变执行语义：
+ *   - off-owner：当前线程不是 reader 所属 poller 的线程（会话 poller ≠ 媒体/归属 poller）；
+ *   - concurrent：同一 reader 上已有另一个线程的变更正在进行（真正会撕裂 demux 的情形）。
+ * 日志按站点限流，避免刷屏。 */
+static void mp4_mut_enter(zcs_vod_file_reader *r, int site)
+{
+    int32_t n;
+
+    if (!r) {
+        return;
+    }
+    /* open_prefill 是设计内的例外：绑定时的同步预填由“发起打开”的线程执行，且
+     * 发生在定时器启动之前（mp4_bind_poller 先预填后 zn_timer_start），此刻不可能
+     * 有并发 tick；它也不改归属——poller 字段先于预填填好。真正的并发由 depth>1
+     * 单独报告。 */
+    if (site != MP4_MUT_OPEN && r->poller && zn_poller_is_running(r->poller) &&
+        !zn_poller_is_current_thread(r->poller)) {
+        n = zb_atomic_increment32(&g_mp4_offowner_hits[site]);
+        if (n <= 5 || (n % 200) == 0) {
+            zn_warn("[OWNER] off-owner site=%s path=%s app=%s stream=%s hits=%d",
+                    k_mp4_mut_names[site], r->path,
+                    (r->src && r->src->app[0]) ? r->src->app : "?",
+                    r->src ? r->src->stream : "?", (int)n);
+        }
+    }
+    n = zb_atomic_increment32(&r->mut_depth);
+    if (n > 1) {
+        int32_t hits = zb_atomic_increment32(&g_mp4_race_hits);
+
+        if (hits <= 20) {
+            zn_warn("[OWNER] concurrent-mutation enter=%s active=%s depth=%d path=%s",
+                    k_mp4_mut_names[site], r->mut_site ? r->mut_site : "?", (int)n, r->path);
+        }
+    }
+    r->mut_site = k_mp4_mut_names[site];
+}
+
+static void mp4_mut_leave(zcs_vod_file_reader *r)
+{
+    if (!r) {
+        return;
+    }
+    r->mut_site = NULL;
+    zb_atomic_decrement32(&r->mut_depth);
+}
+
+static void reader_wait_poller_idle(zcs_vod_file_reader *r);
 
 /*
  * 是否由当前 reader “拥有”源的元数据写入权。一个 source 可能被多个 reader
@@ -938,7 +998,9 @@ static void mp4_tick(void *user)
     if (!r || r->pump_hold || r->closing) {
         return;
     }
+    mp4_mut_enter(r, MP4_MUT_TICK);
     (void)mp4_pump(r);
+    mp4_mut_leave(r);
 }
 
 static zcs_container_id file_container_id(const char *path)
@@ -1100,7 +1162,12 @@ static void mp4_prefill(zcs_vod_file_reader *r)
 
 void zcs_vod_file_reader_prefill(zcs_vod_file_reader *r)
 {
+    if (!r) {
+        return;
+    }
+    mp4_mut_enter(r, MP4_MUT_PREFILL);
     mp4_prefill(r);
+    mp4_mut_leave(r);
 }
 
 /*
@@ -1113,7 +1180,7 @@ void zcs_vod_file_reader_prefill(zcs_vod_file_reader *r)
  *   6. 最后做有限预填，让播放端一起播就有数据。
  * 返回实际定位到的毫秒（会被 duration 钳制；失败回退为 0）。
  */
-uint64_t zcs_vod_file_reader_seek_ms(zcs_vod_file_reader *r, uint64_t ms)
+static uint64_t mp4_seek_ms_impl(zcs_vod_file_reader *r, uint64_t ms)
 {
     int i;
     int64_t ts;
@@ -1129,6 +1196,9 @@ uint64_t zcs_vod_file_reader_seek_ms(zcs_vod_file_reader *r, uint64_t ms)
         zn_timer_stop(r->timer);
         timer_was = 1;
     }
+    /* 定时器可能仍有一轮 mp4_tick 在 poller 线程里跑；本函数会重置 fifo/demux 状态
+     * 并直接泵送，先在 poller 上加屏障，避免与在途回调并发改同一份 demux。 */
+    reader_wait_poller_idle(r);
     zcs_vod_buffer_reset(r->fifo);
     r->eof = 0;
     r->clock_armed = 0;
@@ -1171,6 +1241,67 @@ uint64_t zcs_vod_file_reader_seek_ms(zcs_vod_file_reader *r, uint64_t ms)
     return ms;
 }
 
+typedef struct mp4_seek_task {
+    zcs_vod_file_reader *r;
+    uint64_t ms;
+    uint64_t out;
+    volatile long done;
+} mp4_seek_task;
+
+static void mp4_seek_task_run(void *user)
+{
+    mp4_seek_task *t = (mp4_seek_task *)user;
+
+    t->out = mp4_seek_ms_impl(t->r, t->ms);
+    t->done = 1;
+}
+
+uint64_t zcs_vod_file_reader_seek_ms(zcs_vod_file_reader *r, uint64_t ms)
+{
+    uint64_t out;
+
+    if (!r) {
+        return 0;
+    }
+    /*
+     * 归属线程纪律：seek 会重置 fifo/demux 并同步泵送。若调用线程不是 reader 的
+     * poller，必须把整个 seek 投递到 poller 上执行，与定时 tick 串行——否则两线程
+     * 并发改同一份 demux（soak 实测 enter=tick active=seek depth=2），写错置状态
+     * 后崩溃只是概率问题。投递后自旋等待结果；超时宁可泄漏任务对象，也不能让
+     * poller 里排队的那次 seek 去解引用已释放的栈锁。
+     */
+    if (r->poller && zn_poller_is_running(r->poller) &&
+        !zn_poller_is_current_thread(r->poller)) {
+        mp4_seek_task *t;
+        int spin;
+
+        t = (mp4_seek_task *)calloc(1, sizeof(*t));
+        if (!t) {
+            return 0;
+        }
+        t->r = r;
+        t->ms = ms;
+        if (zn_poller_async(r->poller, mp4_seek_task_run, t, 0) != ZN_OK) {
+            free(t);
+            return 0;
+        }
+        for (spin = 0; spin < 5000 && !t->done; ++spin) {
+            zn_sleep_ms(1);
+        }
+        if (!t->done) {
+            zn_warn("vod: seek on poller timeout reader=%s", r->path);
+            return 0;
+        }
+        out = t->out;
+        free(t);
+        return out;
+    }
+    mp4_mut_enter(r, MP4_MUT_SEEK);
+    out = mp4_seek_ms_impl(r, ms);
+    mp4_mut_leave(r);
+    return out;
+}
+
 void zcs_vod_file_reader_prepare_play(zcs_vod_file_reader *r)
 {
     (void)zcs_vod_file_reader_seek_ms(r, 0);
@@ -1188,14 +1319,24 @@ static void mp4_bind_poller(zcs_vod_file_reader *r, zn_poller *poller, int max_p
         zn_timer_stop(r->timer);
         r->timer = NULL;
     }
+    /* zn_timer_stop 不等在途回调：若本 reader 之前已绑在某个 poller 上，此刻可能
+     * 还有一轮 mp4_tick 在旧 poller 线程里跑。改 reader 状态前先在旧 poller 上加
+     * 一道屏障，避免与它并发。 */
+    reader_wait_poller_idle(r);
     r->poller = poller;
     if (poller) {
-        r->timer = zn_timer_start(poller, MP4_TICK_MS, 1, mp4_tick, r);
+        /* 先预填、后起定时器。预填在调用者线程执行，而定时泵在 poller 线程执行；
+         * 若先起定时器，poller 可能在预填进行中就并发进入 mp4_pump，两线程同时改
+         * 同一个 demux/ps 状态（c->buf、pending、eof、libmpeg 内部 buffer）→ 堆损坏
+         * （0xc0000374）。调用者线程常是 HTTP/RTSP 会话 poller，未必就是这里的 poller。 */
+        mp4_mut_enter(r, MP4_MUT_OPEN);
         if (max_prefill_loops <= 0) {
             mp4_prefill(r);
         } else {
             mp4_prefill_limited(r, max_prefill_loops);
         }
+        mp4_mut_leave(r);
+        r->timer = zn_timer_start(poller, MP4_TICK_MS, 1, mp4_tick, r);
     }
 }
 
@@ -1317,8 +1458,13 @@ void zcs_vod_file_reader_set_pump_hold(zcs_vod_file_reader *r, int hold)
 
 int zcs_vod_file_reader_pump(zcs_vod_file_reader *r)
 {
+    int rc;
+
     if (!r || !r->mp4_demux || r->eof) {
         return 0;
     }
-    return mp4_pump_once(r);
+    mp4_mut_enter(r, MP4_MUT_PULL);
+    rc = mp4_pump_once(r);
+    mp4_mut_leave(r);
+    return rc;
 }

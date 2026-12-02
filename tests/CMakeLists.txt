@@ -69,6 +69,7 @@ if (ZCS_ENABLE_WEBRTC)
 endif ()
 zcs_add_test(test_zm_mkv_write)
 zcs_add_test(test_vod_source_open_race)
+zcs_add_test(test_vod_open_fail_churn)
 
 # 错误码风格检查（docs/stream-pipeline.md 第 7.1 节）：
 # zn_err_t 函数不得 return -1（-1 == ZN_ERR_NOMEM）。
