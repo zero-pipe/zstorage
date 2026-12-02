@@ -4,6 +4,7 @@
  */
 #include "zcs/egress/recorder/egress_zs_recorder.h"
 
+#include "zcs/egress/recorder/zs_sink.h"
 #include "zcs/egress/recorder/zs_record_task.h"
 #include "zcs/storage/zs_db.h"
 #include "zms/sdk/ps.h"
@@ -43,6 +44,8 @@ typedef struct zs_recorder {
     int closing;
 
     zs_writer *writer;
+    zs_sink *sink; /* MP4/FMP4 文件容器；PS 为 NULL */
+    int format;
     zs_clock *clock;       /* 视频时钟：槽位索引/封口上报的唯一时间来源 */
     zs_clock *clock_audio; /* 音频独立时钟，避免与视频 dts 交织互相污染 */
     zms_zm_ps_muxer *ps_mux;
@@ -310,9 +313,6 @@ static void rec_feed(zs_recorder *r, const zms_gop_slot *slot)
         size_t au_len = 0;
         const uint8_t *au;
 
-        if (rec_ensure_muxer(r, slot->codec) != 0) {
-            return;
-        }
         au = rec_prepare_video(r, slot, &au_len);
         if (!au || au_len == 0) {
             return;
@@ -320,10 +320,21 @@ static void rec_feed(zs_recorder *r, const zms_gop_slot *slot)
         key = slot->keyframe;
         r->last_video_ms = zn_monotonic_ms();
         r->video_wait_logged = 0;
+        if (r->sink) {
+            (void)zs_sink_write_video(r->sink, r->src, au, au_len, key, pts, dts);
+            return;
+        }
+        if (rec_ensure_muxer(r, slot->codec) != 0) {
+            return;
+        }
         zs_writer_begin_frame(r->writer, key, co.pts_90k, co.utc_ms, zn_monotonic_ms());
         (void)zms_zm_ps_muxer_input_video(r->ps_mux, r->video_stream, au, au_len, key,
                                           pts90 & ZS_PTS_MASK, dts90 & ZS_PTS_MASK);
     } else if (slot->track == ZMS_TRACK_AUDIO) {
+        if (r->sink) {
+            (void)zs_sink_write_audio(r->sink, r->src, slot->data, slot->len, pts, dts);
+            return;
+        }
         if (!r->ps_mux || r->audio_stream <= 0) {
             return; /* 视频还没到，PS 复用器未建立；丢弃早期音频 */
         }
@@ -348,6 +359,7 @@ static void zs_gc_tick(void)
             zn_info("[zs] 已回收过期槽位 %u 个", n);
             zs_record_task_db_sync();
         }
+        zs_sink_gc(&g_zs.cfg);
     }
 }
 
@@ -400,7 +412,7 @@ static void rec_pump(zs_recorder *r)
     unsigned n;
     uint32_t cur_slot;
 
-    if (!r->reader || !r->writer) {
+    if (!r->reader || (!r->writer && !r->sink)) {
         return;
     }
     for (n = 0; n < ZS_REC_TICK_FRAMES && zms_gop_reader_read_muxed(r->reader, &slot, 0) > 0; ++n) {
@@ -417,13 +429,15 @@ static void rec_pump(zs_recorder *r)
             r->video_wait_logged = 1;
         }
     }
-    (void)zs_writer_tick(r->writer, zn_monotonic_ms());
-    /* 切槽检测：当前槽位号变了，说明上一个槽位已封口 -> 回调 on_record_object 登记。 */
-    cur_slot = zs_writer_slot_id(r->writer);
-    if (r->last_slot_id != 0 && cur_slot != r->last_slot_id) {
-        rec_report_sealed(r->last_slot_id);
+    if (r->writer) {
+        (void)zs_writer_tick(r->writer, zn_monotonic_ms());
+        /* 切槽检测：当前槽位号变了，说明上一个槽位已封口 -> 回调 on_record_object 登记。 */
+        cur_slot = zs_writer_slot_id(r->writer);
+        if (r->last_slot_id != 0 && cur_slot != r->last_slot_id) {
+            rec_report_sealed(r->last_slot_id);
+        }
+        r->last_slot_id = cur_slot;
     }
-    r->last_slot_id = cur_slot;
     zs_gc_tick();
 }
 
@@ -484,7 +498,7 @@ static zs_pool *zs_pool_get(void)
 
 /* ── 生命周期 ───────────────────────────────────────────────────────────── */
 
-zn_err_t zcs_zs_recorder_start(zms_media_source *src, const char *channel_key)
+zn_err_t zcs_zs_recorder_start_ex(zms_media_source *src, const char *channel_key, int format)
 {
     zs_recorder *r;
     zs_pool *pool;
@@ -498,7 +512,10 @@ zn_err_t zcs_zs_recorder_start(zms_media_source *src, const char *channel_key)
     if (src->recorder) {
         return ZN_OK;
     }
-    pool = zs_pool_get();
+    if (format != ZS_FMT_MP4 && format != ZS_FMT_FMP4) {
+        format = ZS_FMT_PS;
+    }
+    pool = zs_pool_get(); /* PS 需要槽位池；MP4/fMP4 也用它做保留期/统计 */
     if (!pool) {
         return ZN_ERR_STATE;
     }
@@ -513,6 +530,7 @@ zn_err_t zcs_zs_recorder_start(zms_media_source *src, const char *channel_key)
     }
     r->src = src;
     r->poller = pol;
+    r->format = format;
     r->mu = zb_mutex_create(0);
     r->clock = zs_clock_create(NULL);
     r->clock_audio = zs_clock_create(NULL);
@@ -530,14 +548,21 @@ zn_err_t zcs_zs_recorder_start(zms_media_source *src, const char *channel_key)
         goto fail;
     }
 
-    memset(&wo, 0, sizeof(wo));
-    wo.pool = pool;
-    wo.channel_id = 0;
-    wo.stream = r->stream;
-    zs_writer_opts_from_config(&wo, &g_zs.cfg, pool, 0, r->stream);
-    r->writer = zs_writer_create(&wo);
-    if (!r->writer) {
-        goto fail;
+    if (r->format == ZS_FMT_PS) {
+        memset(&wo, 0, sizeof(wo));
+        wo.pool = pool;
+        wo.channel_id = 0;
+        wo.stream = r->stream;
+        zs_writer_opts_from_config(&wo, &g_zs.cfg, pool, 0, r->stream);
+        r->writer = zs_writer_create(&wo);
+        if (!r->writer) {
+            goto fail;
+        }
+    } else {
+        r->sink = zs_sink_create(r->format, &g_zs.cfg, r->stream);
+        if (!r->sink) {
+            goto fail;
+        }
     }
 
     r->reader = zms_gop_reader_attach(src->gop_queue);
@@ -554,7 +579,7 @@ zn_err_t zcs_zs_recorder_start(zms_media_source *src, const char *channel_key)
         src->recorder_stop = NULL;
         goto fail;
     }
-    zn_info("[zs] 云存储录制已启动 %s", r->stream);
+    zn_info("[zs] 云存储录制已启动 %s format=%d", r->stream, r->format);
     return ZN_OK;
 
 fail:
@@ -563,6 +588,9 @@ fail:
     }
     if (r->writer) {
         zs_writer_destroy(r->writer);
+    }
+    if (r->sink) {
+        zs_sink_destroy(r->sink);
     }
     if (r->ps_mux) {
         zms_zm_ps_muxer_destroy(r->ps_mux);
@@ -580,6 +608,11 @@ fail:
     free(r->au);
     free(r);
     return ZN_ERR_STATE;
+}
+
+zn_err_t zcs_zs_recorder_start(zms_media_source *src, const char *channel_key)
+{
+    return zcs_zs_recorder_start_ex(src, channel_key, ZS_FMT_PS);
 }
 
 void zcs_zs_recorder_stop(zms_media_source *src)
@@ -619,6 +652,10 @@ void zcs_zs_recorder_stop(zms_media_source *src)
         zs_writer_close(r->writer);
         zs_writer_destroy(r->writer);
         r->writer = NULL;
+    }
+    if (r->sink) {
+        zs_sink_destroy(r->sink); /* 内部 close 并登记对象 */
+        r->sink = NULL;
     }
     /* 收尾封口后上报最后一个槽位（切槽回调只在运行期触发，末段要单独发）。 */
     rec_report_sealed(r->last_slot_id);

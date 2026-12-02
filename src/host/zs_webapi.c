@@ -75,7 +75,7 @@ void zs_query_parse(const char *raw, zs_query *q)
         BIND("channel", channel)
         else BIND("url", url) else BIND("start", start) else BIND("end", end) else BIND("slot", slot)
         else BIND("slots", slots) else BIND("app", app) else BIND("stream", stream)
-        else BIND("vhost", vhost) else BIND("format", format)
+        else BIND("vhost", vhost) else BIND("format", format) else BIND("object", object) else BIND("objects", objects)
 #undef BIND
         if (dst && cap > 0) {
             copy_decoded(dst, cap, val, vlen);

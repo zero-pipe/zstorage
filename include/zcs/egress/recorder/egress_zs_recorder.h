@@ -40,6 +40,10 @@ ZMS_API void zcs_zs_recorder_configure(const zs_settings *cfg);
  */
 ZMS_API zn_err_t zcs_zs_recorder_start(zms_media_source *src, const char *channel_key);
 
+/** 指定录像格式启动：1=ps 2=mp4 3=fmp4（非法值按 ps）。 */
+ZMS_API zn_err_t zcs_zs_recorder_start_ex(zms_media_source *src, const char *channel_key,
+                                          int format);
+
 /** 停止某一路的录制：刷盘 + 封口 + 释放。幂等。 */
 ZMS_API void zcs_zs_recorder_stop(zms_media_source *src);
 

@@ -15,6 +15,7 @@
 #include "zcs/egress/recorder/zs_record_task.h"
 
 #include "zcs/egress/recorder/egress_zs_recorder.h"
+#include "zcs/egress/recorder/zs_sink.h"
 #include "zcs/storage/zs_db.h"
 #include "zms/pull/proxy.h"
 #include "zms/core/event.h"
@@ -28,6 +29,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#if defined(_WIN32)
+#include <direct.h>
+#define ZS_RMDIR(p) _rmdir(p)
+#else
+#include <unistd.h>
+#define ZS_RMDIR(p) rmdir(p)
+#endif
 
 #define ZS_TASK_MAX 1024
 
@@ -73,7 +82,7 @@ static void task_on_ready(void *user)
         return;
     }
     t->online = 1;
-    rc = zcs_zs_recorder_start(src, t->channel_key);
+    rc = zcs_zs_recorder_start_ex(src, t->channel_key, t->format);
     if (rc != ZN_OK) {
         zn_warn("[zs] 录制器启动失败 key=%s rc=%d", t->channel_key, (int)rc);
         (void)zs_db_task_set_state(t->channel_key, ZS_TASK_INTERRUPTED);
@@ -148,7 +157,7 @@ static zs_task *task_alloc(void)
 
 /* ── 生命周期 ───────────────────────────────────────────────────────────── */
 
-zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url)
+zn_err_t zcs_zs_record_start_ex(const char *channel_key, const char *pull_url, int format)
 {
     zb_mutex *mu;
     zs_task *t;
@@ -157,8 +166,20 @@ zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url)
     zms_live_pull_proxy_opts popts;
     zms_live_pull_proxy *proxy;
     const zs_settings *cfg = zcs_zs_recorder_config();
-    int format = cfg && cfg->default_format ? cfg->default_format : ZS_FMT_PS;
     int is_new = 0;
+
+    if (!channel_key || !channel_key[0] || strlen(channel_key) >= ZS_CHANNEL_KEY_MAX) {
+        return ZN_ERR_INVALID;
+    }
+    if (!zcs_zs_recorder_enabled()) {
+        return ZN_ERR_STATE;
+    }
+    if (format == 0) {
+        format = cfg && cfg->default_format ? cfg->default_format : ZS_FMT_PS;
+    }
+    if (format != ZS_FMT_MP4 && format != ZS_FMT_FMP4) {
+        format = ZS_FMT_PS;
+    }
 
     if (!channel_key || !channel_key[0] || strlen(channel_key) >= ZS_CHANNEL_KEY_MAX) {
         return ZN_ERR_INVALID;
@@ -248,8 +269,13 @@ zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url)
         zn_error("[zs] pull proxy start failed url=%s", url);
         return ZN_ERR_STATE; /* 代理会按 retry 自行重连，不算硬失败 */
     }
-    zn_info("[zs] 录制任务已创建 key=%s url=%s", channel_key, url);
+    zn_info("[zs] 录制任务已创建 key=%s url=%s format=%d", channel_key, url, format);
     return ZN_OK;
+}
+
+zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url)
+{
+    return zcs_zs_record_start_ex(channel_key, pull_url, 0);
 }
 
 static void record_stop_impl(const char *channel_key, int keep_want)
@@ -335,6 +361,7 @@ static void task_fill_info(const zs_task *t, zs_record_task_info *out)
 {
     snprintf(out->channel_key, sizeof(out->channel_key), "%s", t->channel_key);
     snprintf(out->pull_url, sizeof(out->pull_url), "%s", t->pull_url);
+    out->format = t->format;
     out->recording = t->proxy && t->online ? 1 : 0;
     out->online = t->online;
     out->started_utc_ms = t->started_utc_ms;
@@ -421,10 +448,14 @@ uint32_t zcs_zs_record_query(const char *channel_key, uint64_t from_ms, uint64_t
         zs_db_object *rows = (zs_db_object *)calloc(max, sizeof(*rows));
 
         if (rows) {
-            int got = zs_db_object_query(stream, from_ms, to_ms, ZS_FMT_PS, rows, (int)max);
+            int got = zs_db_object_query(stream, from_ms, to_ms, 0, rows, (int)max);
 
             for (i = 0; got > 0 && i < (uint32_t)got && written < max; ++i) {
-                out[written].slot_id = (uint32_t)rows[i].slot_id;
+                out[written].slot_id = rows[i].slot_id > 0 ? (uint32_t)rows[i].slot_id : 0;
+                out[written].object_id = rows[i].id;
+                out[written].format = rows[i].format;
+                snprintf(out[written].locator, sizeof(out[written].locator), "%s",
+                         rows[i].locator);
                 snprintf(out[written].channel_key, sizeof(out[written].channel_key), "%s",
                          rows[i].channel_key);
                 out[written].start_ms = rows[i].start_ms;
@@ -505,6 +536,76 @@ uint32_t zcs_zs_record_delete(const uint32_t *slots, uint32_t n_slots)
     return n;
 }
 
+static int file_missing(const char *path)
+{
+    struct stat st;
+
+    return !path || stat(path, &st) != 0;
+}
+
+static int remove_fmp4_dir(const char *dir)
+{
+    char f[1024];
+    int i;
+
+    for (i = 0; i < 8192; ++i) {
+        snprintf(f, sizeof(f), "%s/%05d.m4s", dir, i);
+        if (remove(f) != 0) {
+            break;
+        }
+    }
+    snprintf(f, sizeof(f), "%s/init.mp4", dir);
+    remove(f);
+    snprintf(f, sizeof(f), "%s/index.m3u8", dir);
+    remove(f);
+    (void)ZS_RMDIR(dir);
+    {
+        struct stat st;
+
+        return stat(dir, &st) != 0 ? 0 : -1;
+    }
+}
+
+uint32_t zcs_zs_record_delete_objects(const int64_t *object_ids, uint32_t n_objects)
+{
+    uint32_t i;
+    uint32_t n = 0;
+
+    if (!object_ids || !zs_db_is_open()) {
+        return 0;
+    }
+    for (i = 0; i < n_objects; ++i) {
+        zs_db_object obj;
+        int done = 0;
+
+        if (zs_db_object_find_by_id(object_ids[i], &obj) != 1) {
+            continue;
+        }
+        (void)zs_db_delete_enqueue(obj.locator);
+        if (obj.format == ZS_FMT_PS && obj.slot_id > 0) {
+            zs_pool *pool = zcs_zs_recorder_pool();
+
+            if (pool && zs_pool_delete_by_id(pool, (uint32_t)obj.slot_id) == 0) {
+                done = 1;
+            }
+        } else if (obj.format == ZS_FMT_MP4) {
+            if (remove(obj.locator) == 0 || file_missing(obj.locator)) {
+                done = 1;
+            }
+        } else if (obj.format == ZS_FMT_FMP4) {
+            if (remove_fmp4_dir(obj.locator) == 0) {
+                done = 1;
+            }
+        }
+        if (done) {
+            (void)zs_db_object_set_state(obj.locator, ZS_OBJ_DELETED);
+            (void)zs_db_delete_done_by_object(obj.id);
+            n++;
+        }
+    }
+    return n;
+}
+
 void zcs_zs_record_node_status(uint32_t *slots, uint32_t *free_slots, uint64_t *used_bytes,
                                uint64_t *cap_bytes)
 {
@@ -547,6 +648,31 @@ int zcs_zs_record_slot_path(uint32_t slot, char *out, size_t cap)
         return -1;
     }
     return zs_pool_slot_path(pool, slot, out, cap);
+}
+
+int zcs_zs_record_object_locate(int64_t object_id, int *format, char *out, size_t cap)
+{
+    zs_db_object obj;
+    int found;
+
+    if (!out || cap == 0) {
+        return -1;
+    }
+    out[0] = '\0';
+    if (object_id > 0 && zs_db_is_open()) {
+        found = zs_db_object_find_by_id(object_id, &obj);
+        if (found == 1) {
+            if (format) {
+                *format = obj.format;
+            }
+            if (obj.format == ZS_FMT_PS && obj.slot_id > 0) {
+                return zcs_zs_record_slot_path((uint32_t)obj.slot_id, out, cap);
+            }
+            snprintf(out, cap, "%s", obj.locator);
+            return 0;
+        }
+    }
+    return -1;
 }
 
 /* ── SQLite 对账 / 恢复 ─────────────────────────────────────────────────── */
@@ -615,13 +741,17 @@ static void db_prune_missing_slots(void)
         for (i = 0; i < n; ++i) {
             zs_pool_info info;
 
-            if (rows[i].format != ZS_FMT_PS || rows[i].slot_id <= 0) {
-                continue;
-            }
-            if (zs_pool_get_info_by_id(pool, (uint32_t)rows[i].slot_id, &info) != 0 ||
-                info.state != ZS_SLOT_SEALED) {
-                (void)zs_db_object_set_state(rows[i].locator, ZS_OBJ_DELETED);
-                changed = 1;
+            if (rows[i].format == ZS_FMT_PS && rows[i].slot_id > 0) {
+                if (zs_pool_get_info_by_id(pool, (uint32_t)rows[i].slot_id, &info) != 0 ||
+                    info.state != ZS_SLOT_SEALED) {
+                    (void)zs_db_object_set_state(rows[i].locator, ZS_OBJ_DELETED);
+                    changed = 1;
+                }
+            } else if (rows[i].format == ZS_FMT_MP4 || rows[i].format == ZS_FMT_FMP4) {
+                if (file_missing(rows[i].locator)) {
+                    (void)zs_db_object_set_state(rows[i].locator, ZS_OBJ_DELETED);
+                    changed = 1;
+                }
             }
         }
         if (n <= 0 || !changed) {
@@ -663,6 +793,14 @@ static void db_replay_deletes(void)
                            zs_pool_delete_by_id(pool, (uint32_t)rows[i].slot_id) == 0) {
                     done = 1;
                 }
+            } else if (rows[i].format == ZS_FMT_MP4) {
+                if (file_missing(rows[i].locator) || remove(rows[i].locator) == 0) {
+                    done = 1;
+                }
+            } else if (rows[i].format == ZS_FMT_FMP4) {
+                if (file_missing(rows[i].locator) || remove_fmp4_dir(rows[i].locator) == 0) {
+                    done = 1;
+                }
             }
             if (done) {
                 (void)zs_db_object_set_state(rows[i].locator, ZS_OBJ_DELETED);
@@ -684,6 +822,7 @@ void zs_record_task_db_recover(void)
         return;
     }
     db_reconcile_slots();
+    zs_sink_reconcile(zcs_zs_recorder_config());
     db_prune_missing_slots();
     db_replay_deletes();
 }
@@ -717,8 +856,9 @@ int zs_record_task_db_resume(void)
             (void)zs_db_task_set_state(rows[i].channel_key, ZS_TASK_INTERRUPTED);
             continue;
         }
-        if (zcs_zs_record_start(rows[i].channel_key,
-                                rows[i].pull_url[0] ? rows[i].pull_url : NULL) == ZN_OK) {
+        if (zcs_zs_record_start_ex(rows[i].channel_key,
+                                   rows[i].pull_url[0] ? rows[i].pull_url : NULL,
+                                   rows[i].format) == ZN_OK) {
             resumed++;
             zn_info("[zs] 自动续录 key=%s", rows[i].channel_key);
         } else {

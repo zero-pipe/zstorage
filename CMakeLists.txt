@@ -83,7 +83,8 @@ target_include_directories(zcs_business PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/sqlite3
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zbase/include
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/znet/include
-    ${ZCS_KIT}/libmov/source)
+    ${ZCS_KIT}/libmov/source
+    ${ZCS_KIT}/libmov/include)
 target_compile_definitions(zcs_business PRIVATE ${ZCS_LAYER_DEFS})
 if (MSVC)
     target_compile_definitions(zcs_business PRIVATE _CRT_SECURE_NO_WARNINGS)

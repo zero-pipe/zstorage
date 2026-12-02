@@ -60,4 +60,11 @@ if(ZN_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
         LABELS "integration"
         TIMEOUT 240
         ENVIRONMENT "ZCS_SERVER_BIN=$<TARGET_FILE:zcs-cli>;FFMPEG=E:/13_zero/tools/ffmpeg/bin/ffmpeg.exe")
+    add_test(NAME zs_formats_e2e
+             COMMAND ${Python3_EXECUTABLE}
+                     ${PROJECT_SOURCE_DIR}/tests/zs_formats_e2e.py)
+    set_tests_properties(zs_formats_e2e PROPERTIES
+        LABELS "integration"
+        TIMEOUT 240
+        ENVIRONMENT "ZCS_SERVER_BIN=$<TARGET_FILE:zcs-cli>;FFMPEG=E:/13_zero/tools/ffmpeg/bin/ffmpeg.exe;FFPROBE=E:/13_zero/tools/ffmpeg/bin/ffprobe.exe")
 endif()

@@ -480,6 +480,28 @@ int zs_db_object_find_by_slot(int64_t slot_id, zs_db_object *out)
     return found;
 }
 
+int zs_db_object_find_by_id(int64_t id, zs_db_object *out)
+{
+    char sql[256];
+    sqlite3_stmt *st = NULL;
+    int found = 0;
+
+    if (!g_db.db || !out) {
+        return -1;
+    }
+    snprintf(sql, sizeof(sql), "SELECT %s FROM record_object WHERE id=?1 LIMIT 1;", k_obj_cols);
+    if (sqlite3_prepare_v2(g_db.db, sql, -1, &st, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int64(st, 1, (sqlite3_int64)id);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        row_to_object(st, out);
+        found = 1;
+    }
+    sqlite3_finalize(st);
+    return found;
+}
+
 int zs_db_delete_enqueue(const char *locator)
 {
     sqlite3_stmt *st = NULL;

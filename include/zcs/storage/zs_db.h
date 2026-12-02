@@ -124,6 +124,9 @@ int zs_db_object_set_state(const char *locator, int state);
 /** 按槽位号找对象（format=PS）。@return 1 找到，0 未找到，-1 错误 */
 int zs_db_object_find_by_slot(int64_t slot_id, zs_db_object *out);
 
+/** 按对象 id 查找。@return 1 找到，0 未找到，-1 错误 */
+int zs_db_object_find_by_id(int64_t id, zs_db_object *out);
+
 /** 删除对象入队（已入队则幂等）。@return 0 成功 */
 int zs_db_delete_enqueue(const char *locator);
 

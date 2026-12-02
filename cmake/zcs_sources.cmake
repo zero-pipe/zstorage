@@ -13,11 +13,13 @@ set(ZCS_BUSINESS_SOURCES
     # PS 录制器与录制任务
     src/egress/recorder/egress_zs_recorder.c
     src/egress/recorder/egress_zs_record_task.c
+    src/egress/recorder/zs_sink.c
     # .zslot 回放 demuxer
     src/media/container/zslot/zslot_demuxer.c
     # 平台 API（录制/回放）
     src/host/zs_webapi.c
     src/host/zs_storage_hook.c
+    src/host/zs_hls_route.c
     src/ops/api/webapi/webapi_zs_record.c
     src/ops/api/webapi/webapi_zs_playback.c
     src/ops/api/webapi/webapi_zs_host.c

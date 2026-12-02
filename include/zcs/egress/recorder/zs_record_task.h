@@ -36,6 +36,7 @@ extern "C" {
 typedef struct zs_record_task_info {
     char channel_key[ZS_CHANNEL_KEY_MAX];
     char pull_url[768];
+    int format;      /**< 1=ps 2=mp4 3=fmp4 */
     int recording;   /**< 1=正在录（媒体源已就绪并挂上录制器） */
     int online;      /**< 1=拉流已连上（publish 过） */
     uint64_t started_utc_ms; /**< 任务创建时间 */
@@ -48,6 +49,9 @@ typedef struct zs_record_task_info {
  * @return ZN_OK 已启动（或已在录）；ZN_ERR_INVALID 参数非法；ZN_ERR_STATE 存储未启用/池不可用
  */
 ZMS_API zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url);
+
+/** 指定格式启动：1=ps 2=mp4 3=fmp4（非法值按全局默认）。 */
+ZMS_API zn_err_t zcs_zs_record_start_ex(const char *channel_key, const char *pull_url, int format);
 
 /** 停止并移除一个录制任务（幂等）：停代理、封口、释放录制器。 */
 ZMS_API void zcs_zs_record_stop(const char *channel_key);
@@ -69,7 +73,10 @@ ZMS_API int zs_record_task_at(uint32_t idx, zs_record_task_info *out);
  * 表示查所有通道。结果按开始时间升序写入 out（最多 max 条）。
  */
 typedef struct zs_record_segment {
-    uint32_t slot_id;
+    uint32_t slot_id; /**< PS 槽位号；MP4/fMP4 为 0 */
+    int64_t object_id; /**< DB 对象 id（回放定位用） */
+    int format;        /**< 1=ps 2=mp4 3=fmp4 */
+    char locator[1024]; /**< slot:<id> 或绝对文件/目录路径 */
     char channel_key[ZS_CHANNEL_KEY_MAX];
     uint64_t start_ms; /**< 段起始绝对时间（UTC 毫秒） */
     uint64_t end_ms;   /**< 段结束绝对时间 */
@@ -87,12 +94,18 @@ ZMS_API uint32_t zcs_zs_record_query(const char *channel_key, uint64_t from_ms, 
  */
 ZMS_API uint32_t zcs_zs_record_delete(const uint32_t *slots, uint32_t n_slots);
 
+/** 按 DB 对象删除（PS/MP4/fMP4 统一；删除队列保证崩溃后续做）。 */
+ZMS_API uint32_t zcs_zs_record_delete_objects(const int64_t *object_ids, uint32_t n_objects);
+
 /** 存储节点容量统计（容量/已用/槽位/空闲），供 node/status 使用。 */
 ZMS_API void zcs_zs_record_node_status(uint32_t *slots, uint32_t *free_slots, uint64_t *used_bytes,
                                        uint64_t *cap_bytes);
 
 /** 取某槽位的绝对文件路径（回放定位用）。@return 0 成功；-1 失败 */
 ZMS_API int zcs_zs_record_slot_path(uint32_t slot, char *out, size_t cap);
+
+/** 按 DB 对象 id 取格式与定位路径（PS 返回 .zslot 路径，MP4 返回文件，fMP4 返回目录）。 */
+ZMS_API int zcs_zs_record_object_locate(int64_t object_id, int *format, char *out, size_t cap);
 
 /* ── SQLite 恢复（启动时调用）──────────────────────────────────────────────
  * recover：把盘上已封口槽位对账进 DB，并续做未完成的删除队列；

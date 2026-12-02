@@ -160,6 +160,21 @@ H.265 vps/sps/pps 同理。`src/storage/zs_playback.*` 导出时保证每个关�
 3. 续做 `delete_queue` 中未完成的删除。
 监听就绪后 `zs_record_task_db_resume()` 按 `record_task.want=1` 重建拉流代理与录制器，不依赖平台重发。
 
+### 4.9 三种录制形态（PS / MP4 / fMP4）
+`record/start?format=` 可覆盖全局 `[storage] default_format`（1=ps 2=mp4 3=fmp4），
+选择持久化在 `record_task.format`，重启按原格式恢复。
+
+| 格式 | 落盘 | DB locator | 回放 |
+| --- | --- | --- | --- |
+| PS | 预分配 `.zslot`（`{storage.dir}`） | `slot:<id>` | RTSP/HTTP-FLV（`.zslot` demuxer） |
+| MP4 | `{storage.dir}/mp4/<channel>/<date>/<ts>.mp4`（先写 `.part`，封口 rename） | 绝对文件路径 | `playback/start?object=<id>` → zms MP4 VOD（RTSP/HTTP-FLV） |
+| fMP4 | `{storage.dir}/fmp4/<channel>/<date>/<ts>/`：`init.mp4` + `NNNNN.m4s` + `index.m3u8` | 绝对目录路径 | `playback/start?object=<id>` 返回 `/zstorage/hls/<id>/index.m3u8`，按 HLS 拉流 |
+
+- MP4/fMP4 以关键帧为切段边界，单段最长 `slot_max_second`；
+- 录像对象统一写 `record_object`，`record/query` 返回 `format/object/locator`；
+- 删除统一 `record/delete?objects=<id,...>` 或 `slots=<id,...>`，走删除队列；
+- fMP4 的 HLS 文件由 zstorage 注册的 `/zstorage/hls/*` 只读路由提供（白名单文件名）。
+
 ---
 
 ## 5. 回放链路
@@ -274,6 +289,8 @@ pump 每次读 192KB 喂 PS demuxer；seek 用 `zs_slot_find(<=target)` 定位�
 | 拉流 rtsp/rtmp/http-flv/hls（静态分派） | ✅ | `src/pull/proxy.c` |
 | PS 槽位录制 / 槽位池 / 崩溃恢复 | ✅ | `src/storage/*`、`src/egress/recorder/egress_zs_recorder.c` |
 | SQLite 任务/对象/删除队列持久化 | ✅ | `src/storage/zs_db.c`、`3rdpart/sqlite3` |
+| MP4 录制（文件分段 + VOD 回放） | ✅ | `src/egress/recorder/zs_sink.c` |
+| fMP4 录制（init/m4s/m3u8 + HLS 路由） | ✅ | `src/egress/recorder/zs_sink.c`、`src/host/zs_hls_route.c` |
 | 默认从 zms `/live/<key>` 拉流录制 | ✅ | `egress_zs_record_task.c` |
 | RTSP 回放（起播/拖动/倍速/暂停恢复/多客户端） | ✅ 稳定 | `src/session/rtsp/*`、`src/vod/*` |
 | HTTP-FLV / WS-FLV 录像回放（VOD，M1+M2） | ✅ 已实现（待现场联调） | `src/vod/play/flv_muxer.c`（路由由 zms 原生 VOD 提供） |

@@ -36,6 +36,8 @@ zstorage 独有行为通过注册钩子注入 libzms，默认不注册时 zms �
 | 回放槽位解析 | `src/ops/server/zcs_server.c` | `zms_vod_set_slot_resolver()`；纯 RTSP 回放按 stream 末尾槽位号定位 |
 | 存储 webhook / 保活 | `src/host/zs_storage_hook.c` | 本仓库组装注册/心跳/`on_record_object` 载荷，投递用 zms 通用 `zms_webhook_post_json()` |
 | 本地 SQLite | `src/storage/zs_db.c` | 任务 `want/state`、录像对象、删除队列；启动对账与自动续录 |
+| MP4/fMP4 sink | `src/egress/recorder/zs_sink.c` | 文件分段、HLS 分片、对象登记、保留期回收 |
+| fMP4 HLS 文件路由 | `src/host/zs_hls_route.c` | `/zstorage/hls/<object>/<file>` 只读服务 |
 
 业务层只依赖安装版 `include/zms/**` 公共头；WebAPI 的 HTTP 路由（含 `/index/api/record/download`）
 由 libzms 原生提供，zstorage 通过 `zms_web_api_set_host_dispatch()` 接管 `/index/api/zstorage/*`。
@@ -43,10 +45,12 @@ zstorage 独有行为通过注册钩子注入 libzms，默认不注册时 zms �
 ## 门禁
 
 - `ctest -C Release`：4 个存储单测（含 `test_zs_db`）+ 2 个静态检查 + `smoke_e2e` +
-  `zs_record_playback_e2e` + `zs_crash_recovery_e2e`。
+  `zs_record_playback_e2e` + `zs_crash_recovery_e2e` + `zs_formats_e2e`。
 - `zs_record_playback_e2e.py`：真实 ffmpeg 推流 → `record/start/query` → VOD HTTP-FLV
   回放（ffprobe 校验 DTS 单调）→ `playback/stop` → `record/delete`；失败时保留 workdir
   并打印服务日志尾部。
 - `zs_crash_recovery_e2e.py`：录制中强杀进程 → 重启（不启动平台）→ 已写槽位封口可查 →
   `want=1` 任务自动续录产生新段 → 显式 stop 后重启不再恢复。
+- `zs_formats_e2e.py`：format=2 写 MP4 并 ffprobe/HTTP-FLV 回放；format=3 写
+  init+m4s+m3u8，ffprobe 校验 HLS、HTTP 拉取分片；按对象删除并确认文件清理。
 - 需要 `ffmpeg`/`ffprobe`，可用 `FFMPEG`/`FFPROBE` 环境变量指定；未安装时 SKIP。

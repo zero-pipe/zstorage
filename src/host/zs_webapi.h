@@ -27,6 +27,8 @@ typedef struct zs_query {
     char stream[128];
     char vhost[64];
     char format[16];
+    char object[32];
+    char objects[256];
 } zs_query;
 
 /** 解析 a=b&c=d 形式的原始 query；字段内做 %XX / '+' 解码。 */

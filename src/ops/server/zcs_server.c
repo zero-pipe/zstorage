@@ -42,6 +42,8 @@
 
 /** zstorage 宿主 WebAPI 路由安装（webapi_zs_host.c） */
 void zcs_webapi_host_dispatch_install(void);
+/** fMP4 录像是 HLS 目录：注册 /zstorage/hls/<object>/<file> 文件路由。 */
+void zcs_hls_route_install(void);
 /** zstorage 独有的 .zslot demuxer（zms 只提供容器 ID/接口） */
 extern const zms_container_demuxer_ops zms_container_zslot_ops;
 
@@ -238,6 +240,7 @@ static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
     zms_container_register_demuxer(&zms_container_zslot_ops);
     /* 宿主私有 WebAPI 路由：/index/api/zstorage/* 由 zstorage 业务层处理。 */
     zcs_webapi_host_dispatch_install();
+    zcs_hls_route_install();
 
     if (server_setup_logging(&s->cfg, log_override) != ZN_OK) {
         return ZN_ERR_IO;

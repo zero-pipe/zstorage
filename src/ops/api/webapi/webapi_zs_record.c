@@ -20,12 +20,16 @@ size_t webapi_handle_zs_record_start(const zs_query *q, char *body, size_t body_
                                      int *http_status)
 {
     zn_err_t rc;
+    int format = 0;
 
     *http_status = 200;
     if (!q->channel[0]) {
         return zs_respond_json(ZMS_API_INVALID_ARGS, "missing channel", NULL, body, body_cap);
     }
-    rc = zcs_zs_record_start(q->channel, q->url[0] ? q->url : NULL);
+    if (q->format[0]) {
+        format = (int)strtol(q->format, NULL, 10);
+    }
+    rc = zcs_zs_record_start_ex(q->channel, q->url[0] ? q->url : NULL, format);
     if (rc == ZN_ERR_INVALID) {
         return zs_respond_json(ZMS_API_INVALID_ARGS, "invalid channel/url", NULL, body, body_cap);
     }
@@ -69,10 +73,10 @@ size_t webapi_handle_zs_record_list(char *body, size_t body_cap, int *http_statu
             continue;
         }
         if (zs_json_append(body, body_cap, &off,
-                           "%s{\"channel\":\"%s\",\"url\":\"%s\",\"recording\":%d,\"online\":%d,"
-                           "\"startedMs\":%llu}",
+                           "%s{\"channel\":\"%s\",\"url\":\"%s\",\"format\":%d,\"recording\":%d,"
+                           "\"online\":%d,\"startedMs\":%llu}",
                            off > 0 && body[off - 1] != '[' ? "," : "", info.channel_key,
-                           info.pull_url, info.recording, info.online,
+                           info.pull_url, info.format, info.recording, info.online,
                            (unsigned long long)info.started_utc_ms) != 0) {
             *http_status = 500;
             return zs_respond_json(ZMS_API_OTHER_FAILED, "response too large", NULL, body,
@@ -110,8 +114,10 @@ size_t webapi_handle_zs_record_query(const zs_query *q, char *body, size_t body_
                            n);
     for (i = 0; i < n && off < body_cap; ++i) {
         int w = snprintf(body + off, body_cap - off,
-                         "%s{\"channel\":\"%s\",\"slot\":%u,\"start\":%llu,\"end\":%llu,\"size\":%llu}",
+                         "%s{\"channel\":\"%s\",\"slot\":%u,\"object\":%lld,\"format\":%d,"
+                         "\"locator\":\"%s\",\"start\":%llu,\"end\":%llu,\"size\":%llu}",
                          i == 0 ? "" : ",", segs[i].channel_key, segs[i].slot_id,
+                         (long long)segs[i].object_id, segs[i].format, segs[i].locator,
                          (unsigned long long)segs[i].start_ms,
                          (unsigned long long)segs[i].end_ms,
                          (unsigned long long)segs[i].bytes);
@@ -141,8 +147,35 @@ size_t webapi_handle_zs_record_delete(const zs_query *q, char *body, size_t body
     const char *p;
 
     *http_status = 200;
+    if (q->objects[0] || q->object[0]) {
+        int64_t objects[256];
+        uint32_t no = 0;
+
+        p = q->objects[0] ? q->objects : q->object;
+        while (*p && no < (uint32_t)(sizeof(objects) / sizeof(objects[0]))) {
+            char *end = NULL;
+            long long v = strtoll(p, &end, 10);
+
+            if (end == p) {
+                break;
+            }
+            objects[no++] = (int64_t)v;
+            p = (*end == ',') ? end + 1 : end;
+            if (*end == '\0') {
+                break;
+            }
+        }
+        deleted = zcs_zs_record_delete_objects(objects, no);
+        {
+            char data[80];
+
+            snprintf(data, sizeof(data), "\"data\":{\"deleted\":%u,\"requested\":%u}", deleted, no);
+            return zs_respond_json(ZMS_API_SUCCESS, "success", data, body, body_cap);
+        }
+    }
     if (!q->slots[0]) {
-        return zs_respond_json(ZMS_API_INVALID_ARGS, "missing slots", NULL, body, body_cap);
+        return zs_respond_json(ZMS_API_INVALID_ARGS, "missing slots/objects", NULL, body,
+                               body_cap);
     }
     /* 解析 CSV 槽位号。 */
     p = q->slots;
