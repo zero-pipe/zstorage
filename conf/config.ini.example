@@ -221,6 +221,16 @@ gap_seal_ms=5000
 pull_host=127.0.0.1
 pull_port=554
 
+# 默认录像格式：1=ps 2=mp4 3=fmp4（可被 record/start?format= 覆盖）
+default_format=1
+
+[db]
+# 本地 SQLite：录制任务、录像对象与删除队列的权威清单。
+# 崩溃重启后据此自动续录、续删；留空则退化为纯扫盘。
+path=./www/zstorage/zstorage.db
+# 1=启动时按 want=1 的任务自动恢复拉流与录制；0=只标记中断等平台重下发
+auto_resume=1
+
 [play]
 # ── 播放侧 pacing（影响延迟、卡顿与首屏速度）──────────────────────────────
 # 以下 «_lag» 均为「帧数」；«_ms» 为毫秒；«budget» 为每轮最多发送帧数。

@@ -4,6 +4,8 @@
  */
 #include "zcs/egress/recorder/egress_zs_recorder.h"
 
+#include "zcs/egress/recorder/zs_record_task.h"
+#include "zcs/storage/zs_db.h"
 #include "zms/sdk/ps.h"
 #include "storage/zs_clock.h"
 #include "storage/zs_config.h"
@@ -344,6 +346,7 @@ static void zs_gc_tick(void)
 
         if (n > 0) {
             zn_info("[zs] 已回收过期槽位 %u 个", n);
+            zs_record_task_db_sync();
         }
     }
 }
@@ -373,11 +376,23 @@ static void rec_report_sealed(uint32_t slot_id)
     }
     {
         char locator[32];
+        zs_db_object obj;
 
         snprintf(locator, sizeof(locator), "slot:%u", slot_id);
+        memset(&obj, 0, sizeof(obj));
+        snprintf(obj.channel_key, sizeof(obj.channel_key), "%s", info.stream);
+        obj.format = ZS_FMT_PS;
+        snprintf(obj.locator, sizeof(obj.locator), "%s", locator);
+        obj.slot_id = (int64_t)slot_id;
+        obj.start_ms = info.seg_start_ms;
+        obj.end_ms = info.seg_end_ms;
+        obj.bytes = bytes;
+        obj.state = ZS_OBJ_SEALED;
+        (void)zs_db_object_upsert(&obj);
         zs_storage_hook_on_record_object(info.stream, 1, locator, (int64_t)info.seg_start_ms,
                                          (int64_t)info.seg_end_ms, (int64_t)bytes, 2);
-    }}
+    }
+}
 
 static void rec_pump(zs_recorder *r)
 {

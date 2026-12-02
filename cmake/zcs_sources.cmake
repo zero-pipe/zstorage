@@ -7,6 +7,7 @@ set(ZCS_BUSINESS_SOURCES
     src/storage/zs_slot.c
     src/storage/zs_pool.c
     src/storage/zs_writer.c
+    src/storage/zs_db.c
     src/storage/zs_config.c
     src/storage/zs_playback.c
     # PS 录制器与录制任务

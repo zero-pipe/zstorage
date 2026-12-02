@@ -154,6 +154,12 @@ H.265 vps/sps/pps 同理。`src/storage/zs_playback.*` 导出时保证每个关�
 启动 `zs_pool_open` 扫目录读头；`state==WRITING`（上次异常退出）→ `zs_scan_ps_end` 顺序扫 pack 链得最后完整 pack 偏移 →
 截断 `data_write_off`（丢半帧）→ `zs_index_rebuild` 裁剪索引并刷 `index_crc` → 置 SEALED、**不跨进程续写**。幂等。
 
+随后 `zs_record_task_db_recover()` 做三件事：
+1. 把盘上所有 SEALED 槽位对账进 SQLite（`record_object`，locator=`slot:<id>`）；
+2. 把 DB 中对应槽位已不在 SEALED 的对象标为 deleted（保留期回收同步）；
+3. 续做 `delete_queue` 中未完成的删除。
+监听就绪后 `zs_record_task_db_resume()` 按 `record_task.want=1` 重建拉流代理与录制器，不依赖平台重发。
+
 ---
 
 ## 5. 回放链路
@@ -252,11 +258,12 @@ pump 每次读 192KB 喂 PS demuxer；seek 用 `zs_slot_find(<=target)` 定位�
 - `on_storage_started` / `on_storage_keepalive`：`{version,type:"zstorage",ip,hookIp,streamIp,secret,httpPort,rtspPort,capacityGb,usedGb,slots,freeSlots,mediaServerId,hook_index}`。
 - `on_record_object`：`{channel,format,locator,startTime,endTime,durationMs,fileSize,status,mediaServerId}`，平台按 `locator` 幂等入库。
 
-### 7.4 平台协同：重启自动续录（已落地）
-zstorage 录制任务只存内存，重启清空；而平台 `recordplan` 用内存 active 表判“在录即跳过”，故重启后不会重发。
-现约定：**平台收到 `on_storage_started` → 清该节点陈旧 active 标记 → 立即按录制计划窗口重建 `record/start`**。
-实现：`zero-web-server` 的 `recordplan.Service.ReconcileStorageNode(nodeID)` + hook `onStorageStarted` 调用；
-GB 侧 `StartPlay` 复用仍在推的流（幂等），ONVIF 直连相机。zstorage 侧无需改动。
+### 7.4 重启自动续录（本地优先，不依赖平台）
+录制任务、录像对象、删除队列持久化在本地 SQLite（`[db] path`，WAL）：
+- `record/start` 先以 `want=1` 落库再建拉流代理；`record/stop` 置 `want=0`；
+- 进程崩溃/重启后，`auto_resume=1` 时按 `want=1` 自动重建拉流与录制，已写槽位先封口入 DB；
+- 显式 stop 的任务不会被恢复；`auto_resume=0` 时仅标记 interrupted，等平台重下发。
+平台侧原有“收到 `on_storage_started` 清陈旧 active 并重建任务”的逻辑保留为兼容/兜底，但不再是恢复的唯一路径。
 
 ---
 
@@ -266,6 +273,7 @@ GB 侧 `StartPlay` 复用仍在推的流（幂等），ONVIF 直连相机。zsto
 |---|---|---|
 | 拉流 rtsp/rtmp/http-flv/hls（静态分派） | ✅ | `src/pull/proxy.c` |
 | PS 槽位录制 / 槽位池 / 崩溃恢复 | ✅ | `src/storage/*`、`src/egress/recorder/egress_zs_recorder.c` |
+| SQLite 任务/对象/删除队列持久化 | ✅ | `src/storage/zs_db.c`、`3rdpart/sqlite3` |
 | 默认从 zms `/live/<key>` 拉流录制 | ✅ | `egress_zs_record_task.c` |
 | RTSP 回放（起播/拖动/倍速/暂停恢复/多客户端） | ✅ 稳定 | `src/session/rtsp/*`、`src/vod/*` |
 | HTTP-FLV / WS-FLV 录像回放（VOD，M1+M2） | ✅ 已实现（待现场联调） | `src/vod/play/flv_muxer.c`（路由由 zms 原生 VOD 提供） |

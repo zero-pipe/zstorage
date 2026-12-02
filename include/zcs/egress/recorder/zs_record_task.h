@@ -52,6 +52,9 @@ ZMS_API zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_u
 /** 停止并移除一个录制任务（幂等）：停代理、封口、释放录制器。 */
 ZMS_API void zcs_zs_record_stop(const char *channel_key);
 
+/** 停止全部任务（进程退出前收尾：封口并落库）。 */
+ZMS_API void zcs_zs_record_stop_all(void);
+
 /** 取任务信息；找到返回 1，否则 0。 */
 ZMS_API int zcs_zs_record_get(const char *channel_key, zs_record_task_info *out);
 
@@ -90,6 +93,18 @@ ZMS_API void zcs_zs_record_node_status(uint32_t *slots, uint32_t *free_slots, ui
 
 /** 取某槽位的绝对文件路径（回放定位用）。@return 0 成功；-1 失败 */
 ZMS_API int zcs_zs_record_slot_path(uint32_t slot, char *out, size_t cap);
+
+/* ── SQLite 恢复（启动时调用）──────────────────────────────────────────────
+ * recover：把盘上已封口槽位对账进 DB，并续做未完成的删除队列；
+ * resume：按 DB 中 want=1 的任务重建拉流与录制（auto_resume=0 时标记中断）。
+ */
+ZMS_API void zs_record_task_db_recover(void);
+
+/** @return 自动恢复的任务数 */
+ZMS_API int zs_record_task_db_resume(void);
+
+/** 保留期回收后同步 DB（把已不在 SEALED 的对象标为 deleted）。 */
+ZMS_API void zs_record_task_db_sync(void);
 
 #ifdef __cplusplus
 }

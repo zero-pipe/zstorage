@@ -41,6 +41,19 @@ endif ()
 # 保留 vendored 3rdpart：静态 zms.lib 的传递符号（znet/zbase/libmpeg/…/zmedia_core）
 # 由这里提供。它们与 zms 构建时的 vendored 副本字节一致（收口前已比对）。
 set(ZCS_KIT "${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zmedia")
+# vendored SQLite amalgamation：固定版本，避免各平台/CI 依赖系统 sqlite。
+add_library(sqlite3 STATIC ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/sqlite3/sqlite3.c)
+target_include_directories(sqlite3 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/sqlite3)
+target_compile_definitions(sqlite3 PRIVATE
+    SQLITE_THREADSAFE=1
+    SQLITE_DEFAULT_WAL_SYNCHRONOUS=1
+    SQLITE_OMIT_LOAD_EXTENSION
+    SQLITE_DQS=0)
+if (MSVC)
+    target_compile_options(sqlite3 PRIVATE /w)
+else ()
+    target_compile_options(sqlite3 PRIVATE -w)
+endif ()
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zbase)
 add_subdirectory(3rdpart/znet)
 foreach(_kit libcore libmpeg libflv libhls librtp libsdp libmov libmkv libdash)
@@ -67,6 +80,7 @@ target_include_directories(zcs_business PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${ZMS_PREFIX}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/sqlite3
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zbase/include
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/znet/include
     ${ZCS_KIT}/libmov/source)
@@ -92,6 +106,7 @@ target_include_directories(zcs
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(zcs PUBLIC ${ZMS_LIBRARY} ${ZNET_LIBRARY} ${ZICE_LIBRARY}
     zbase libmpeg libflv libhls librtp libsdp libmov libmkv libdash zmedia_core)
+target_link_libraries(zcs PRIVATE sqlite3)
 if(WIN32)
     target_link_libraries(zcs PRIVATE ws2_32)
 endif()

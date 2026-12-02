@@ -17,6 +17,7 @@ endfunction()
 zcs_add_test(test_zstorage_slot)
 zcs_add_test(test_zstorage_pool)
 zcs_add_test(test_zs_clock)
+zcs_add_test(test_zs_db)
 
 # 错误码风格检查（docs/stream-pipeline.md 第 7.1 节）：
 # zn_err_t 函数不得 return -1（-1 == ZN_ERR_NOMEM）。
@@ -52,4 +53,11 @@ if(ZN_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
         LABELS "integration"
         TIMEOUT 180
         ENVIRONMENT "ZCS_SERVER_BIN=$<TARGET_FILE:zcs-cli>;FFMPEG=E:/13_zero/tools/ffmpeg/bin/ffmpeg.exe;FFPROBE=E:/13_zero/tools/ffmpeg/bin/ffprobe.exe")
+    add_test(NAME zs_crash_recovery_e2e
+             COMMAND ${Python3_EXECUTABLE}
+                     ${PROJECT_SOURCE_DIR}/tests/zs_crash_recovery_e2e.py)
+    set_tests_properties(zs_crash_recovery_e2e PROPERTIES
+        LABELS "integration"
+        TIMEOUT 240
+        ENVIRONMENT "ZCS_SERVER_BIN=$<TARGET_FILE:zcs-cli>;FFMPEG=E:/13_zero/tools/ffmpeg/bin/ffmpeg.exe")
 endif()

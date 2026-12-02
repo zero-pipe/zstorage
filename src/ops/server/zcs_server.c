@@ -14,6 +14,7 @@
 #include "zms/pull/proxy.h"
 #include "zms/ops/api/webhook/webhook_client.h"
 #include "zcs/config/zs_settings.h"
+#include "zcs/storage/zs_db.h"
 #include "host/zs_storage_hook.h"
 #include "zcs/egress/recorder/egress_zs_recorder.h"
 #include "zcs/egress/recorder/zs_record_task.h"
@@ -200,6 +201,22 @@ static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
     /* 回放纯 RTSP：DESCRIBE 时按 stream 末尾数字定位槽位文件，直接打开 .zslot 源。 */
     zms_vod_set_slot_resolver(zms_server_slot_path_resolver);
     zcs_zs_recorder_configure(&s->zs_cfg);
+    /* SQLite 是任务/对象清单的权威；空路径降级为纯扫盘。 */
+    if (s->zs_cfg.enable) {
+        char db_path[ZS_SETTINGS_PATH_MAX];
+
+        if (s->zs_cfg.db_path[0]) {
+            snprintf(db_path, sizeof(db_path), "%s", s->zs_cfg.db_path);
+        } else {
+            snprintf(db_path, sizeof(db_path), "%s/zstorage.db", s->zs_cfg.dir);
+        }
+        if (zs_db_open(db_path) == 0) {
+            /* 监听前对账：盘上封口槽位入 DB，续做未完成的删除。 */
+            zs_record_task_db_recover();
+        } else {
+            zn_warn("[db] open failed, fallback to slot scan: %s", db_path);
+        }
+    }
     zs_storage_hook_configure(&s->zs_cfg);
     zms_buf_pool_init(&s->cfg);
     /* 0 会让所有异步 IO 退化到 poller 线程上同步执行：强制至少 1 个线程。 */
@@ -269,6 +286,7 @@ static void server_runtime_shutdown(zms_server *s)
     zms_vod_thread_pool_fini();
     zms_buf_pool_fini();
     zms_egress_pacing_fini();
+    zs_db_close();
     zn_log_close_file();
     zn_platform_fini();
 }
@@ -539,8 +557,9 @@ static zn_err_t server_start_proxy(zms_server *s)
 
 static void server_stop_services(zms_server *s)
 {
-    /* 关闭顺序与启动大致相反：先停 webhook/auth 等中间层，最后才停底层监听
-     * （RTSP/HTTP/RTMP）与事件系统。 */
+    /* 关闭顺序与启动大致相反：先停录制任务（封口落库），再停 webhook/auth 等
+     * 中间层，最后才停底层监听（RTSP/HTTP/RTMP）与事件系统。 */
+    zcs_zs_record_stop_all();
     zs_storage_hook_stop();
     zms_webhook_fini();
     zms_auth_fini();
@@ -680,6 +699,14 @@ zn_err_t zms_server_start(zms_server *s)
     /* 代理拉流放在监听服务之后：它依赖 HTTP/RTMP 已就绪才能把拉到的流挂上去。
      * 代理失败不致命（不阻断主服务），仅记日志。 */
     (void)server_start_proxy(s);
+    /* 监听已就绪：按 DB 中 want=1 的任务自动续录（不依赖 web 平台重发）。 */
+    {
+        int resumed = zs_record_task_db_resume();
+
+        if (resumed > 0) {
+            zn_info("[zs] 已自动恢复 %d 个录制任务", resumed);
+        }
+    }
     s->started = 1;
     /* 清零 stop_flag：允许一个 server 实例被 stop 后再 start。 */
     s->stop_flag = 0;

@@ -15,6 +15,7 @@
 #include "zcs/egress/recorder/zs_record_task.h"
 
 #include "zcs/egress/recorder/egress_zs_recorder.h"
+#include "zcs/storage/zs_db.h"
 #include "zms/pull/proxy.h"
 #include "zms/core/event.h"
 #include "zms/core/stream/hub.h"
@@ -36,6 +37,7 @@ typedef struct zs_task {
     zms_live_pull_proxy *proxy;
     uint64_t started_utc_ms;
     int online; /* 已 publish（on_ready 置位，stop/destroy 清除） */
+    int format; /* 1=ps 2=mp4 3=fmp4（持久化到 record_task） */
     int used;
 } zs_task;
 
@@ -74,7 +76,9 @@ static void task_on_ready(void *user)
     rc = zcs_zs_recorder_start(src, t->channel_key);
     if (rc != ZN_OK) {
         zn_warn("[zs] 录制器启动失败 key=%s rc=%d", t->channel_key, (int)rc);
+        (void)zs_db_task_set_state(t->channel_key, ZS_TASK_INTERRUPTED);
     } else {
+        (void)zs_db_task_set_state(t->channel_key, ZS_TASK_RECORDING);
         zn_info("[zs] 录制任务已就绪 key=%s", t->channel_key);
     }
 }
@@ -152,6 +156,8 @@ zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url)
     zn_poller *pol;
     zms_live_pull_proxy_opts popts;
     zms_live_pull_proxy *proxy;
+    const zs_settings *cfg = zcs_zs_recorder_config();
+    int format = cfg && cfg->default_format ? cfg->default_format : ZS_FMT_PS;
     int is_new = 0;
 
     if (!channel_key || !channel_key[0] || strlen(channel_key) >= ZS_CHANNEL_KEY_MAX) {
@@ -189,6 +195,7 @@ zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url)
         }
         t->online = 0;
         snprintf(t->pull_url, sizeof(t->pull_url), "%s", url);
+        t->format = format;
         is_new = 0;
     } else {
         t = task_alloc();
@@ -202,8 +209,11 @@ zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url)
         snprintf(t->channel_key, sizeof(t->channel_key), "%s", channel_key);
         snprintf(t->pull_url, sizeof(t->pull_url), "%s", url);
         t->started_utc_ms = zms_wall_ms();
+        t->format = format;
         is_new = 1;
     }
+    /* 先落库再起代理：即使随后崩溃，重启也能按 want=1 恢复。 */
+    (void)zs_db_task_upsert(channel_key, url, format, 1, ZS_TASK_STARTING);
 
     memset(&popts, 0, sizeof(popts));
     popts.poller = pol;
@@ -226,6 +236,7 @@ zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url)
                 g_t.count--;
             }
         }
+        (void)zs_db_task_set_state(channel_key, ZS_TASK_INTERRUPTED);
         zb_mutex_unlock(mu);
         return ZN_ERR_STATE;
     }
@@ -241,7 +252,7 @@ zn_err_t zcs_zs_record_start(const char *channel_key, const char *pull_url)
     return ZN_OK;
 }
 
-void zcs_zs_record_stop(const char *channel_key)
+static void record_stop_impl(const char *channel_key, int keep_want)
 {
     zb_mutex *mu;
     zs_task *t;
@@ -263,6 +274,13 @@ void zcs_zs_record_stop(const char *channel_key)
     proxy = t->proxy;
     t->proxy = NULL;
     t->online = 0;
+    if (keep_want) {
+        /* 进程收尾：停止本次录制但保留 want=1，重启后自动续录。 */
+        (void)zs_db_task_set_state(t->channel_key, ZS_TASK_STOPPED);
+    } else {
+        /* 显式 stop 表示业务不再需要录制：want=0，重启不自动恢复。 */
+        (void)zs_db_task_upsert(t->channel_key, t->pull_url, t->format, 0, ZS_TASK_STOPPED);
+    }
     memset(t, 0, sizeof(*t));
     /* 收缩尾部空洞 */
     while (g_t.count > 0 && !g_t.tasks[g_t.count - 1].used) {
@@ -275,6 +293,40 @@ void zcs_zs_record_stop(const char *channel_key)
         zms_live_pull_proxy_destroy(proxy);
     }
     zn_info("[zs] 录制任务已停止 key=%s", channel_key);
+}
+
+void zcs_zs_record_stop(const char *channel_key)
+{
+    record_stop_impl(channel_key, 0);
+}
+
+void zcs_zs_record_stop_all(void)
+{
+    zb_mutex *mu = task_mutex();
+    char *keys;
+    uint32_t n = 0;
+    uint32_t i;
+
+    if (!mu) {
+        return;
+    }
+    keys = (char *)calloc(ZS_TASK_MAX, ZS_CHANNEL_KEY_MAX);
+    if (!keys) {
+        return;
+    }
+    zb_mutex_lock(mu);
+    for (i = 0; i < g_t.count; ++i) {
+        if (g_t.tasks[i].used) {
+            snprintf(keys + (size_t)n * ZS_CHANNEL_KEY_MAX, ZS_CHANNEL_KEY_MAX, "%s",
+                     g_t.tasks[i].channel_key);
+            n++;
+        }
+    }
+    zb_mutex_unlock(mu);
+    for (i = 0; i < n; ++i) {
+        record_stop_impl(keys + (size_t)i * ZS_CHANNEL_KEY_MAX, 1);
+    }
+    free(keys);
 }
 
 /* ── 查询 ───────────────────────────────────────────────────────────────── */
@@ -365,6 +417,26 @@ uint32_t zcs_zs_record_query(const char *channel_key, uint64_t from_ms, uint64_t
     if (!pool || !out || max == 0) {
         return 0;
     }
+    if (zs_db_is_open()) {
+        zs_db_object *rows = (zs_db_object *)calloc(max, sizeof(*rows));
+
+        if (rows) {
+            int got = zs_db_object_query(stream, from_ms, to_ms, ZS_FMT_PS, rows, (int)max);
+
+            for (i = 0; got > 0 && i < (uint32_t)got && written < max; ++i) {
+                out[written].slot_id = (uint32_t)rows[i].slot_id;
+                snprintf(out[written].channel_key, sizeof(out[written].channel_key), "%s",
+                         rows[i].channel_key);
+                out[written].start_ms = rows[i].start_ms;
+                out[written].end_ms = rows[i].end_ms;
+                out[written].bytes = rows[i].bytes;
+                written++;
+            }
+            free(rows);
+            return written;
+        }
+    }
+    /* DB 未启用时降级为扫槽位池（旧部署/灰度）。 */
     n = zs_pool_find_range_stream(pool, stream, from_ms, to_ms, ids,
                                   (uint32_t)(sizeof(ids) / sizeof(ids[0])));
     for (i = 0; i < n && written < max; ++i) {
@@ -402,8 +474,32 @@ uint32_t zcs_zs_record_delete(const uint32_t *slots, uint32_t n_slots)
         return 0;
     }
     for (i = 0; i < n_slots; ++i) {
+        zs_db_object obj;
+        int found = 0;
+        char locator[32] = "";
+
+        if (zs_db_is_open()) {
+            found = zs_db_object_find_by_slot((int64_t)slots[i], &obj);
+            if (found == 1) {
+                snprintf(locator, sizeof(locator), "%s", obj.locator);
+                (void)zs_db_delete_enqueue(locator);
+            }
+        }
         if (zs_pool_delete_by_id(pool, slots[i]) == 0) {
             n++;
+            if (found == 1) {
+                (void)zs_db_object_set_state(locator, ZS_OBJ_DELETED);
+                (void)zs_db_delete_done_by_object(obj.id);
+            }
+        } else if (found == 1) {
+            /* 槽位已 FREE/不存在：删除已实际完成，清掉队列项。 */
+            zs_pool_info info;
+
+            if (zs_pool_get_info_by_id(pool, slots[i], &info) != 0 ||
+                info.state != ZS_SLOT_SEALED) {
+                (void)zs_db_object_set_state(locator, ZS_OBJ_DELETED);
+                (void)zs_db_delete_done_by_object(obj.id);
+            }
         }
     }
     return n;
@@ -451,4 +547,185 @@ int zcs_zs_record_slot_path(uint32_t slot, char *out, size_t cap)
         return -1;
     }
     return zs_pool_slot_path(pool, slot, out, cap);
+}
+
+/* ── SQLite 对账 / 恢复 ─────────────────────────────────────────────────── */
+
+/* 把盘上已封口槽位写进 DB（幂等）。 */
+static void db_reconcile_slots(void)
+{
+    zs_pool *pool = zcs_zs_recorder_pool();
+    uint32_t total;
+    uint32_t i;
+
+    if (!pool || !zs_db_is_open()) {
+        return;
+    }
+    total = zs_pool_count(pool);
+    for (i = 0; i < total; ++i) {
+        zs_pool_info info;
+        zs_db_object obj;
+
+        if (zs_pool_get_info(pool, i, &info) != 0 || info.state != ZS_SLOT_SEALED ||
+            info.seg_end_ms == 0 || !info.stream[0]) {
+            continue;
+        }
+        memset(&obj, 0, sizeof(obj));
+        snprintf(obj.channel_key, sizeof(obj.channel_key), "%s", info.stream);
+        obj.format = ZS_FMT_PS;
+        snprintf(obj.locator, sizeof(obj.locator), "slot:%u", info.id);
+        obj.slot_id = (int64_t)info.id;
+        obj.start_ms = info.seg_start_ms;
+        obj.end_ms = info.seg_end_ms;
+        obj.state = ZS_OBJ_SEALED;
+        {
+            zs_slot *s = zs_pool_open_slot(pool, info.id);
+
+            if (s) {
+                uint64_t off = zs_slot_write_offset(s);
+                uint64_t ds = zs_slot_data_start(s);
+
+                obj.bytes = off > ds ? off - ds : 0;
+                zs_slot_close(s);
+            }
+        }
+        (void)zs_db_object_upsert(&obj);
+    }
+}
+
+/* 槽位已被回收/不再封口时，把 DB 里的对象标为 deleted。 */
+static void db_prune_missing_slots(void)
+{
+    zs_pool *pool = zcs_zs_recorder_pool();
+    zs_db_object *rows;
+    int cap = 256;
+
+    if (!pool || !zs_db_is_open()) {
+        return;
+    }
+    rows = (zs_db_object *)calloc((size_t)cap, sizeof(*rows));
+    if (!rows) {
+        return;
+    }
+    for (;;) {
+        int n = zs_db_object_list_state(ZS_OBJ_SEALED, rows, cap);
+        int changed = 0;
+        int i;
+
+        for (i = 0; i < n; ++i) {
+            zs_pool_info info;
+
+            if (rows[i].format != ZS_FMT_PS || rows[i].slot_id <= 0) {
+                continue;
+            }
+            if (zs_pool_get_info_by_id(pool, (uint32_t)rows[i].slot_id, &info) != 0 ||
+                info.state != ZS_SLOT_SEALED) {
+                (void)zs_db_object_set_state(rows[i].locator, ZS_OBJ_DELETED);
+                changed = 1;
+            }
+        }
+        if (n <= 0 || !changed) {
+            break;
+        }
+    }
+    free(rows);
+}
+
+/* 续做崩溃/上次未完成的删除队列。 */
+static void db_replay_deletes(void)
+{
+    zs_pool *pool = zcs_zs_recorder_pool();
+    zs_db_delete *rows;
+    int cap = 256;
+
+    if (!pool || !zs_db_is_open()) {
+        return;
+    }
+    rows = (zs_db_delete *)calloc((size_t)cap, sizeof(*rows));
+    if (!rows) {
+        return;
+    }
+    for (;;) {
+        int n = zs_db_delete_list(rows, cap);
+        int progressed = 0;
+        int i;
+
+        for (i = 0; i < n; ++i) {
+            int done = 0;
+
+            if (rows[i].format == ZS_FMT_PS && rows[i].slot_id > 0) {
+                zs_pool_info info;
+
+                if (zs_pool_get_info_by_id(pool, (uint32_t)rows[i].slot_id, &info) != 0 ||
+                    info.state != ZS_SLOT_SEALED) {
+                    done = 1; /* 已回收/不存在，删除视为完成 */
+                } else if (info.ref_count == 0 &&
+                           zs_pool_delete_by_id(pool, (uint32_t)rows[i].slot_id) == 0) {
+                    done = 1;
+                }
+            }
+            if (done) {
+                (void)zs_db_object_set_state(rows[i].locator, ZS_OBJ_DELETED);
+                (void)zs_db_delete_done(rows[i].queue_id);
+                progressed = 1;
+                zn_info("[zs] 删除队列完成 locator=%s", rows[i].locator);
+            }
+        }
+        if (n <= 0 || !progressed) {
+            break;
+        }
+    }
+    free(rows);
+}
+
+void zs_record_task_db_recover(void)
+{
+    if (!zs_db_is_open()) {
+        return;
+    }
+    db_reconcile_slots();
+    db_prune_missing_slots();
+    db_replay_deletes();
+}
+
+void zs_record_task_db_sync(void)
+{
+    if (zs_db_is_open()) {
+        db_prune_missing_slots();
+    }
+}
+
+int zs_record_task_db_resume(void)
+{
+    const zs_settings *cfg = zcs_zs_recorder_config();
+    zs_db_task *rows;
+    int cap = 1024;
+    int n;
+    int i;
+    int resumed = 0;
+
+    if (!zs_db_is_open()) {
+        return 0;
+    }
+    rows = (zs_db_task *)calloc((size_t)cap, sizeof(*rows));
+    if (!rows) {
+        return 0;
+    }
+    n = zs_db_task_list_wanted(rows, cap);
+    for (i = 0; i < n; ++i) {
+        if (!cfg || !cfg->auto_resume) {
+            (void)zs_db_task_set_state(rows[i].channel_key, ZS_TASK_INTERRUPTED);
+            continue;
+        }
+        if (zcs_zs_record_start(rows[i].channel_key,
+                                rows[i].pull_url[0] ? rows[i].pull_url : NULL) == ZN_OK) {
+            resumed++;
+            zn_info("[zs] 自动续录 key=%s", rows[i].channel_key);
+        } else {
+            (void)zs_db_task_set_state(rows[i].channel_key, ZS_TASK_INTERRUPTED);
+            zn_warn("[zs] 自动续录失败 key=%s", rows[i].channel_key);
+        }
+    }
+    free(rows);
+    return resumed;
 }
