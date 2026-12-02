@@ -51,7 +51,7 @@ typedef struct zs_recorder {
     uint8_t *au;
     size_t au_cap;
     char stream[ZS_SLOT_STREAM_MAX];
-    uint32_t last_slot_id; /* 已上报封口的槽位号，用于检测切槽并回调 on_record_ps */
+    uint32_t last_slot_id; /* 已上报封口的槽位号，用于检测切槽并回调 on_record_object */
     uint64_t last_tick_ms; /* 上一个 tick 的单调时间，用于检测 poller 被阻塞 */
     uint64_t last_video_ms; /* 上一次喂到视频帧的单调时间，用于检测源侧断帧 */
     int video_wait_logged;  /* 本轮断帧是否已告警，避免刷屏 */
@@ -348,7 +348,7 @@ static void zs_gc_tick(void)
     }
 }
 
-/* 槽位封口上报：查池内该槽位的段信息 + 文件有效字节，回调 on_record_ps。
+/* 槽位封口上报：查池内该槽位的段信息 + 文件有效字节，回调 on_record_object。
  * 切槽与停止（收尾）时调用，平台据此登记 zws_cloud_record。槽位号已不存在则跳过。 */
 static void rec_report_sealed(uint32_t slot_id)
 {
@@ -403,7 +403,7 @@ static void rec_pump(zs_recorder *r)
         }
     }
     (void)zs_writer_tick(r->writer, zn_monotonic_ms());
-    /* 切槽检测：当前槽位号变了，说明上一个槽位已封口 -> 回调 on_record_ps 登记。 */
+    /* 切槽检测：当前槽位号变了，说明上一个槽位已封口 -> 回调 on_record_object 登记。 */
     cur_slot = zs_writer_slot_id(r->writer);
     if (r->last_slot_id != 0 && cur_slot != r->last_slot_id) {
         rec_report_sealed(r->last_slot_id);
@@ -480,7 +480,7 @@ zn_err_t zcs_zs_recorder_start(zms_media_source *src, const char *channel_key)
     if (!src || !src->gop_queue || !g_zs.enabled) {
         return ZN_ERR_INVALID;
     }
-    if (src->zs_recorder) {
+    if (src->recorder) {
         return ZN_OK;
     }
     pool = zs_pool_get();
@@ -531,12 +531,12 @@ zn_err_t zcs_zs_recorder_start(zms_media_source *src, const char *channel_key)
     }
     zms_gop_reader_seek_live_key(r->reader);
 
-    src->zs_recorder = r;
-    src->zs_recorder_stop = zcs_zs_recorder_stop;
+    src->recorder = r;
+    src->recorder_stop = zcs_zs_recorder_stop;
     r->timer = zn_timer_start(pol, ZS_REC_TICK_MS, 1, rec_tick_cb, r);
     if (!r->timer) {
-        src->zs_recorder = NULL;
-        src->zs_recorder_stop = NULL;
+        src->recorder = NULL;
+        src->recorder_stop = NULL;
         goto fail;
     }
     zn_info("[zs] 云存储录制已启动 %s", r->stream);
@@ -575,7 +575,7 @@ void zcs_zs_recorder_stop(zms_media_source *src)
     if (!src) {
         return;
     }
-    r = (zs_recorder *)src->zs_recorder;
+    r = (zs_recorder *)src->recorder;
     if (!r) {
         return;
     }
@@ -591,9 +591,9 @@ void zcs_zs_recorder_stop(zms_media_source *src)
             zms_gop_reader_detach(r->reader);
             r->reader = NULL;
         }
-        if (s && s->zs_recorder == r) {
-            s->zs_recorder = NULL;
-            s->zs_recorder_stop = NULL;
+        if (s && s->recorder == r) {
+            s->recorder = NULL;
+            s->recorder_stop = NULL;
         }
         zb_mutex_unlock(r->mu);
         zb_mutex_destroy(r->mu);

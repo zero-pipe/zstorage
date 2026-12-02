@@ -32,7 +32,7 @@ void zs_storage_hook_stop(void);
  * @param start_ms UTC 毫秒
  * @param end_ms   UTC 毫秒
  * @param file_size 数据字节数
- * @param status   2=sealed（沿用旧 on_record_ps 约定）
+ * @param status   2=sealed（统一 on_record_object 状态码）
  */
 void zs_storage_hook_on_record_object(const char *channel, int format, const char *locator,
                                       int64_t start_ms, int64_t end_ms, int64_t file_size,

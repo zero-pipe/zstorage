@@ -40,7 +40,7 @@ zstorage 是**中心视频云存储节点**：按通道**主动拉流**，把视
 │   → zm_ps_muxer PS 复用 → zs_writer(聚合写/关键帧打标/切槽) │
 │   → 槽位池 .zslot  FREE/WRITING/SEALED                     │
 └────────────────────────────────────────────────────────────┘
-      │ 封口回调 on_record_ps → 平台 zws_cloud_record
+      │ 封口回调 on_record_object → 平台录像对象表
       ▼
 ┌──────────────────── zstorage 回放链路 ────────────────────┐
 │ RTSP DESCRIBE /playback/<stream>?start=  (含 HTTP-FLV/WS-FLV) │
@@ -147,7 +147,7 @@ H.265 vps/sps/pps 同理。`src/storage/zs_playback.*` 导出时保证每个关�
 ### 4.7 封口与平台上报
 - 封口前把 `seg_end` 推进到真实末帧（补最后 GOP 尾部，`zs_slot_set_segment_end`），保证相邻段 `[start,end]` 连续。
 - `rec_pump` 比对 `zs_writer_slot_id` 变化 → `rec_report_sealed()`。
-- 上报 `zcs_webhook_on_record_ps(...)` → 平台 `on_record_ps` 写 `zws_cloud_record`（按 `(node_id, slot)` 幂等）；切槽与停止各触发一次。
+- 上报 `zs_storage_hook_on_record_object(...)` → 平台 `on_record_object` 登记录像对象（按 locator 幂等）；切槽与停止各触发一次。
 - 保留期回收：录制 tick 每分钟最多一次 `zs_pool_expire`。
 
 ### 4.8 崩溃恢复
@@ -250,7 +250,7 @@ pump 每次读 192KB 喂 PS demuxer；seek 用 `zs_slot_find(<=target)` 定位�
 
 ### 7.3 注册与封口回调（zstorage → 平台，见第 10 章平台协同）
 - `on_storage_started` / `on_storage_keepalive`：`{version,type:"zstorage",ip,hookIp,streamIp,secret,httpPort,rtspPort,capacityGb,usedGb,slots,freeSlots,mediaServerId,hook_index}`。
-- `on_record_ps`：`{channel,slot,startTime,endTime,durationMs,fileSize,filePath,status,mediaServerId}`，平台按 `(node,slot)` 幂等入库。
+- `on_record_object`：`{channel,format,locator,startTime,endTime,durationMs,fileSize,status,mediaServerId}`，平台按 `locator` 幂等入库。
 
 ### 7.4 平台协同：重启自动续录（已落地）
 zstorage 录制任务只存内存，重启清空；而平台 `recordplan` 用内存 active 表判“在录即跳过”，故重启后不会重发。
@@ -268,8 +268,8 @@ GB 侧 `StartPlay` 复用仍在推的流（幂等），ONVIF 直连相机。zsto
 | PS 槽位录制 / 槽位池 / 崩溃恢复 | ✅ | `src/storage/*`、`src/egress/recorder/egress_zs_recorder.c` |
 | 默认从 zms `/live/<key>` 拉流录制 | ✅ | `egress_zs_record_task.c` |
 | RTSP 回放（起播/拖动/倍速/暂停恢复/多客户端） | ✅ 稳定 | `src/session/rtsp/*`、`src/vod/*` |
-| HTTP-FLV / WS-FLV 录像回放（VOD，M1+M2） | ✅ 已实现（待现场联调） | `src/session/http/flv_vod.c`、`src/vod/play/flv_muxer.c` |
-| MP4 滚动录制 / 录像文件下载 | ✅ | `egress_mp4_recorder.c`、`/index/api/record/download` |
+| HTTP-FLV / WS-FLV 录像回放（VOD，M1+M2） | ✅ 已实现（待现场联调） | `src/vod/play/flv_muxer.c`（路由由 zms 原生 VOD 提供） |
+| 录像文件下载 | ✅ | zms 通用 VOD `/index/api/record/download` |
 | RTP-PS(GB28181) 推流接收 | ✅（收流，需再拉才录） | `src/protocol/rtp/ps_server.c` |
 | RTSP/RTMP 推流接收 | ✅ | `session/rtsp/record.c`、`session/rtmp/session_publish.c` |
 | HTTP-FLV **直播**出流 / HLS | ❌ 未实现（骨架被裁） | —— |
@@ -371,7 +371,7 @@ GB 侧 `StartPlay` 复用仍在推的流（幂等），ONVIF 直连相机。zsto
 | zslot demuxer / MPEG-PS 解复用 | `src/media/container/zslot/zslot_demuxer.c`、`.../mpegps/mpegps_demuxer.c` |
 | VOD 源打开/幂等/停止守卫 / reader | `src/vod/io/source.c`、`src/vod/io/{reader,file_reader}.c` |
 | VOD play lane（缓冲/seek/销毁回投 poller） | `src/vod/play/play_lane.c` |
-| FLV 出口（VOD） | `src/session/http/flv_vod.c`、`src/vod/play/flv_muxer.c` |
+| FLV 出口（VOD） | `src/vod/play/flv_muxer.c`（路由由 zms 原生 VOD 提供） |
 | 回放控制面 API / 录制查询 API | `src/ops/api/webapi/webapi_zs_{playback,record}.c` |
 | 槽位路径解析器 / playback_app | `src/ops/server/zcs_server.c`、`[record] playback_app` |
 | RTP-PS 直推（GB28181） | `src/protocol/rtp/ps_server.c` |

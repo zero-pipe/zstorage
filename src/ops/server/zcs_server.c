@@ -13,7 +13,6 @@
 #include "zms/publish/ingest/common/protocol_opts.h"
 #include "zms/pull/proxy.h"
 #include "zms/ops/api/webhook/webhook_client.h"
-#include "zms/egress/recorder/egress_mp4_recorder.h"
 #include "zcs/config/zs_settings.h"
 #include "host/zs_storage_hook.h"
 #include "zcs/egress/recorder/egress_zs_recorder.h"
@@ -200,7 +199,6 @@ static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
     zms_vod_config_apply(&s->cfg);
     /* 回放纯 RTSP：DESCRIBE 时按 stream 末尾数字定位槽位文件，直接打开 .zslot 源。 */
     zms_vod_set_slot_resolver(zms_server_slot_path_resolver);
-    zms_mp4_recorder_configure(&s->cfg.record);
     zcs_zs_recorder_configure(&s->zs_cfg);
     zs_storage_hook_configure(&s->zs_cfg);
     zms_buf_pool_init(&s->cfg);

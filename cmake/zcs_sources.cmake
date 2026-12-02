@@ -20,7 +20,6 @@ set(ZCS_BUSINESS_SOURCES
     src/ops/api/webapi/webapi_zs_record.c
     src/ops/api/webapi/webapi_zs_playback.c
     src/ops/api/webapi/webapi_zs_host.c
-    src/ops/api/webapi/webapi_http_handler.c
     # 回放 FLV/WS-FLV 路由由安装版 libzms 原生提供（zstorage 不再复制会话实现）
     # 组合根（server / hook 装配）
     src/ops/server/zcs_server.c
