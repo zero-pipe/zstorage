@@ -2,9 +2,13 @@
  * @file webapi_zs_playback.c
  * @brief 云存储槽位回放：start / stop。
  *
+ * 回放只走 RTSP，且只在 CS 桌面客户端使用。本接口只登记并打开 VOD 源、返回
+ * app/stream 等元信息，**不产生任何 URL**（rtsp URL 由 zweb-server 拼装）；web 端
+ * 没有回放入口。fMP4 回放不启用（平台只录 PS）。
+ *
  * 槽位数据区是标准 MPEG-PS，file_reader 已按 .zslot 容器解析（含关键帧索引 seek）。
- * 这里只是把它注册成一个 VOD 媒体源，出流交给既有 egress（FLV/RTSP/WebRTC 等），
- * 平台/播放器按返回的 app/stream 拉流即可。
+ * 这里只是把它注册成一个 VOD 媒体源，出流交给既有 egress，播放器按返回的
+ * app/stream 拉 RTSP。
  *
  * 路径（A 族控制面，分组前缀 zstorage/）：
  *   /index/api/zstorage/playback/start  slot=<id> [channel=<key>] [start=<ms>] [app=] [stream=]
@@ -85,11 +89,10 @@ size_t webapi_handle_zs_playback_start(const zs_query *q, char *body, size_t bod
             return zs_respond_json(ZMS_API_NOT_FOUND, "object not found", NULL, body, body_cap);
         }
         if (format == ZS_FMT_FMP4) {
-            return (size_t)snprintf(
-                body, body_cap,
-                "{\"code\":0,\"msg\":\"success\",\"data\":{\"object\":%lld,\"format\":3,"
-                "\"hls\":\"/zstorage/hls/%lld/index.m3u8\"}}",
-                (long long)object_id, (long long)object_id);
+            /* 回放只走 RTSP；fMP4 回放不启用（平台只录 PS），不产生任何 URL。 */
+            return zs_respond_json(ZMS_API_OTHER_FAILED,
+                                   "fMP4 回放未启用：平台只录 PS，CS 回放只走 RTSP",
+                                   NULL, body, body_cap);
         }
     } else if (zcs_zs_record_slot_path(slot, path, sizeof(path)) != 0) {
         return zs_respond_json(ZMS_API_NOT_FOUND, "slot not found", NULL, body, body_cap);

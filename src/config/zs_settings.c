@@ -114,10 +114,17 @@ static void apply_kv(zs_settings *s, const char *section, const char *key, const
     } else if (strcmp(section, "general") == 0) {
         if (key_is(key, "extern_ip", "externIP"))
             set_str(s->extern_ip, sizeof(s->extern_ip), val);
+        /* media_server_id 与 libzms 一致：习惯放 [general]，也兼容 [hook]。 */
+        else if (key_is(key, "media_server_id", "mediaServerId"))
+            set_str(s->media_server_id, sizeof(s->media_server_id), val);
     } else if (strcmp(section, "http") == 0) {
         if (strcmp(key, "port") == 0)
             s->http_port = (unsigned)strtoul(val, NULL, 10);
-        else if (strcmp(key, "secret") == 0)
+        else if (strcmp(key, "secret") == 0) /* 兼容旧位置 */
+            set_str(s->api_secret, sizeof(s->api_secret), val);
+    } else if (strcmp(section, "api") == 0) {
+        /* 与 libzms 一致：WebAPI 密钥真正的段是 [api] secret。 */
+        if (strcmp(key, "secret") == 0)
             set_str(s->api_secret, sizeof(s->api_secret), val);
     } else if (strcmp(section, "rtsp") == 0) {
         if (strcmp(key, "port") == 0)
@@ -147,6 +154,8 @@ void zs_settings_default(zs_settings *s)
     s->default_format = 1;
     s->auto_resume = 1;
     s->keepalive_interval_sec = 30;
+    /* 存储节点标识：留空会导致平台无法 upsert（IngestStorageNode 拒空 id）。 */
+    set_str(s->media_server_id, sizeof(s->media_server_id), "zstorage");
     set_str(s->extern_ip, sizeof(s->extern_ip), "127.0.0.1");
 }
 
