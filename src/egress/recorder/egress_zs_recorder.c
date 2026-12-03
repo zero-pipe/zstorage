@@ -60,6 +60,9 @@ typedef struct zs_recorder {
     uint64_t last_tick_ms; /* 上一个 tick 的单调时间，用于检测 poller 被阻塞 */
     uint64_t last_video_ms; /* 上一次喂到视频帧的单调时间，用于检测源侧断帧 */
     int video_wait_logged;  /* 本轮断帧是否已告警，避免刷屏 */
+    uint32_t dbg_last_dts_ms; /* 诊断：上一视频帧 dts，检测入帧 dts 跳变（拉流丢帧） */
+    int dbg_have_dts;
+    int64_t dbg_prev_utc_ms; /* 诊断：上一次归一化 utc，测算落后墙钟多少 */
 } zs_recorder;
 
 static struct {
@@ -320,6 +323,25 @@ static void rec_feed(zs_recorder *r, const zms_gop_slot *slot)
         key = slot->keyframe;
         r->last_video_ms = zn_monotonic_ms();
         r->video_wait_logged = 0;
+        /* 诊断：入帧视频 dts 跳变（拉流/解复用丢帧）或归一化时钟重锚。 */
+        {
+            int64_t w = (int64_t)zms_wall_ms();
+            int64_t lag = r->dbg_have_dts ? (w - r->dbg_prev_utc_ms) : 0;
+            int32_t dd = r->dbg_have_dts ? (int32_t)((uint32_t)dts - r->dbg_last_dts_ms) : 0;
+
+            if (r->dbg_have_dts &&
+                (dd > 1000 || dd < -100 || co.discontinuity || lag > 3000)) {
+                const char *why = (dd > 2000 || dd < 0) ? "gap/back"
+                                  : (lag > 3000)      ? "to-wall"
+                                                      : "normal";
+                zn_warn("[zs] rec vid dts=%u jump=%dms lag=%lldms why=%s wall=%lld utc=%lld disc=%d",
+                        (unsigned)dts, (int)dd, (long long)lag, why, (long long)w,
+                        (long long)co.utc_ms, co.discontinuity);
+            }
+            r->dbg_last_dts_ms = (uint32_t)dts;
+            r->dbg_have_dts = 1;
+            r->dbg_prev_utc_ms = co.utc_ms;
+        }
         if (r->sink) {
             (void)zs_sink_write_video(r->sink, r->src, au, au_len, key, pts, dts);
             return;

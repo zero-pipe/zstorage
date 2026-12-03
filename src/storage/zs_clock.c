@@ -12,6 +12,10 @@
 #define ZS_PTS_HALF (INT64_C(1) << 32)
 #define ZS_PTS_MASK (ZS_PTS_WRAP - 1)
 #define ZS_DEFAULT_FRAME_MS 40u
+/* 平滑追钟参数：媒体时钟比墙钟略慢时，每帧最多额外推进 MAX_EXTRA，把 utc 逐步
+ * 拉回墙钟附近，避免旧逻辑“落后攒够就一跳”造成的秒级 PES 空洞。 */
+#define ZS_CLOCK_LAG_TOL_MS 200  /* 允许媒体落后墙钟的常驻容差 */
+#define ZS_CLOCK_MAX_EXTRA_MS 20 /* 单帧最多额外推进，防止追赶时出现大跳变 */
 
 struct zs_clock {
     uint32_t gap_ms;
@@ -67,12 +71,24 @@ void zs_clock_reset(zs_clock *c)
     c->utc_ms = 0;
 }
 
-/* 单调前进到 wall，且至少前进 step。 */
+/* 单调前进到 wall，且至少前进 step。用于“真实长断流”，让录像体现断口。 */
 static void zs_clock_advance_to_wall(zs_clock *c, int64_t wall_ms, int64_t step)
 {
     c->out_pts += step;
     if (wall_ms * ZS_CLOCK_TS_HZ > c->out_pts) {
         c->out_pts = wall_ms * ZS_CLOCK_TS_HZ;
+    }
+    c->utc_ms = c->out_pts / ZS_CLOCK_TS_HZ;
+}
+
+/* 仅按帧长前进一步，保持时间轴连续；绝不向墙钟跳跃。
+ * PTS 倒退/抖动/ART 吞帧、以及“处理时刻的墙钟落后媒体”都不应在这里制造
+ * 数秒 PES 跳变——那会变成录像里的空洞（回放卡数秒）。 */
+static void zs_clock_advance_step(zs_clock *c, int64_t step)
+{
+    c->out_pts += step;
+    if (c->out_pts < 0) {
+        c->out_pts = 0;
     }
     c->utc_ms = c->out_pts / ZS_CLOCK_TS_HZ;
 }
@@ -110,8 +126,20 @@ void zs_clock_input(zs_clock *c, int64_t raw_pts_90k, int64_t wall_ms, uint32_t 
     delta = zs_wrap_delta(raw, c->last_raw);
     step = (int64_t)frame_dur_ms * ZS_CLOCK_TS_HZ;
 
-    if (delta <= 0 || delta > (int64_t)c->gap_ms * ZS_CLOCK_TS_HZ) {
-        /* 断流 / 相机重启归零 / PTS 倒退：按帧长前进一步，并对齐墙钟 */
+    if (delta <= 0) {
+        /* PTS 倒退 / 相机重启归零 / 短时抖动：按帧长前进一步，保持时间轴
+         * 连续，不向墙钟跳跃（跳跃会在录像里挖出秒级空洞）。 */
+        zs_clock_advance_step(c, step);
+        c->last_raw = raw;
+        c->disc_count++;
+        if (out) {
+            out->discontinuity = 1;
+        }
+        goto emit;
+    }
+    if (delta > (int64_t)c->gap_ms * ZS_CLOCK_TS_HZ) {
+        /* 真实长断流（源端停流/重连）：对齐墙钟，让录像体现断口，
+         * 并由写入层“断流封口”按段切分。 */
         zs_clock_advance_to_wall(c, wall_ms, step);
         c->last_raw = raw;
         c->disc_count++;
@@ -142,12 +170,27 @@ void zs_clock_input(zs_clock *c, int64_t raw_pts_90k, int64_t wall_ms, uint32_t 
     c->utc_ms = c->out_pts / ZS_CLOCK_TS_HZ;
     c->last_raw = raw;
 
-    /* 相机时钟比墙钟慢太多（长期漂移/校时）时向前重锚；只允许向前，避免抖动 */
-    if (wall_ms > c->utc_ms + (int64_t)c->resync_ms) {
-        zs_clock_advance_to_wall(c, wall_ms, step);
-        c->disc_count++;
-        if (out) {
-            out->discontinuity = 1;
+    /*
+     * 平滑追钟：相机/编码时钟长期比墙钟慢 ~1.7%，若只按媒体增量前进，utc 会以
+     * 约 1s/分钟 的速率无限落后墙钟，索引/检索时间越走越偏；旧实现是等落后攒到
+     * resync_ms 就“一把跳到墙钟”，这正是每 ~3 分钟出现一个 ~3s PES 空洞
+     * （回放卡顿）的根因。
+     * 这里改为逐帧小幅追赶：落后超过容差时，每帧只补“超出容差的那部分”，并限制
+     * 单帧最多补 MAX_EXTRA。稳态下每帧仅多走约 1ms（恰好抵消漂移、PES 步长均匀），
+     * 突然出现较大落后时按 MAX_EXTRA 匀速追回，全程不产生秒级跳变。
+     */
+    if (wall_ms > 0) {
+        int64_t tol = (wall_ms - (int64_t)ZS_CLOCK_LAG_TOL_MS) * ZS_CLOCK_TS_HZ;
+        int64_t max_extra = (int64_t)ZS_CLOCK_MAX_EXTRA_MS * ZS_CLOCK_TS_HZ;
+
+        if (c->out_pts < tol) {
+            int64_t extra = tol - c->out_pts;
+
+            if (extra > max_extra) {
+                extra = max_extra;
+            }
+            c->out_pts += extra;
+            c->utc_ms = c->out_pts / ZS_CLOCK_TS_HZ;
         }
     }
 
