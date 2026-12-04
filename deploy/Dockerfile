@@ -5,7 +5,7 @@
 #   docker build -t zcs:latest .
 # 运行：
 #   docker run --rm -p 8180:8180 -p 8654:8654 \
-#              -v $PWD/conf:/etc/zcs -v $PWD/www/zstorage:/var/lib/zcs/storage zcs:latest
+#              -v $PWD/conf:/etc/zcs -v $PWD/www/zcs_server:/var/lib/zcs/storage zcs:latest
 # ─────────────────────────────────────────────────────────────────────────────
 FROM debian:12-slim AS build
 

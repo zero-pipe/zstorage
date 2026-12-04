@@ -26,8 +26,8 @@ cmake --build build --config Release
 
 配置分两份，边界与 zmedia-server 分离：
 
-- `conf/config.ini`（zstorage 业务）：`[zms]`（zms 配置定位）、`[storage]`（槽位/容量/保留/拉流兜底）、`[db]`（本地 SQLite）、`[callback]`（存储侧回调：节点注册/心跳/封口；旧名 `[hook]` 兼容）。
-- `conf/zms_config.ini`（zmedia-server）：流媒体/协议/端口/鉴权/媒体侧 webhook 等；服务端事实（externIP、端口、`[api] secret`、media_server_id）以它为准，zstorage 启动后自动读取，不再在 config.ini 重复配置。
+- `conf/config.ini`（zcs_server 业务）：`[zms]`（zms 配置定位）、`[storage]`（槽位/容量/保留/拉流兜底）、`[db]`（本地 SQLite）、`[callback]`（存储侧回调：节点注册/心跳/封口；旧名 `[hook]` 兼容）。
+- `conf/zms_config.ini`（zmedia-server）：流媒体/协议/端口/鉴权/媒体侧 webhook 等；服务端事实（externIP、端口、`[api] secret`、media_server_id）以它为准，zcs_server 启动后自动读取，不再在 config.ini 重复配置。
 
 模板：`conf/config.ini.example` / `conf/zms_config.ini.example`；`cp` 后最小化修改 `externIP` 即可（zms 模板已瘦身成"只改 externIP"）。调优/高级键见参考手册 `conf/zms_config.advanced.example`（按需拷回 zms_config.ini，省略即用默认值）。启动仍只传 `--config conf/config.ini`（内部据 `[zms]` 定位 zms_config.ini）。
 
@@ -37,12 +37,12 @@ cmake --build build --config Release
 
 | 接口 | 说明 |
 |------|------|
-| `/index/api/zstorage/record/start` | 创建录制任务（channel + 可选 rtsp_url） |
-| `/index/api/zstorage/record/stop` | 停止录制任务并封口 |
-| `/index/api/zstorage/record/list` | 录制任务列表 |
-| `/index/api/zstorage/record/query` | 按通道和时间段查询录像片段 |
-| `/index/api/zstorage/record/delete` | 按槽位号删除录像 |
-| `/index/api/zstorage/node/status` | 节点状态（容量、用量、活跃任务） |
+| `/index/api/zcs_server/record/start` | 创建录制任务（channel + 可选 rtsp_url） |
+| `/index/api/zcs_server/record/stop` | 停止录制任务并封口 |
+| `/index/api/zcs_server/record/list` | 录制任务列表 |
+| `/index/api/zcs_server/record/query` | 按通道和时间段查询录像片段 |
+| `/index/api/zcs_server/record/delete` | 按槽位号删除录像 |
+| `/index/api/zcs_server/node/status` | 节点状态（容量、用量、活跃任务） |
 
 回放只走 RTSP：平台只下发一个 RTSP 地址即可，无需再调 HTTP 控制面。
 
@@ -61,8 +61,8 @@ HTTP 回放接口仅为兼容保留（`start` 只登记起始偏移，不做运�
 
 | 接口 | 说明 |
 |------|------|
-| `/index/api/zstorage/playback/start` | 定位到片段并登记 VOD 源，返回 RTSP 流名；`start` 为段内相对毫秒 |
-| `/index/api/zstorage/playback/stop` | 请求停止回放源（读者/lane 仍在时延后到空闲回收，不即时释放） |
+| `/index/api/zcs_server/playback/start` | 定位到片段并登记 VOD 源，返回 RTSP 流名；`start` 为段内相对毫秒 |
+| `/index/api/zcs_server/playback/stop` | 请求停止回放源（读者/lane 仍在时延后到空闲回收，不即时释放） |
 
 ## 回放链路
 
@@ -76,7 +76,7 @@ RTSP DESCRIBE → find_or_open(playback app) → 槽位解析 → vod_source_ope
 
 ```
 record/start → 拉流代理(RTSP) → live_ingest → gop_queue
-  → egress_zs_recorder → zs_writer → 槽位文件 + 关键帧索引
+  → egress_zcs_recorder → zcs_writer → 槽位文件 + 关键帧索引
   → 封口回调上报平台
 ```
 

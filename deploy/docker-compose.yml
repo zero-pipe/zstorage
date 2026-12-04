@@ -14,7 +14,7 @@ services:
       - "8654:8654"   # RTSP（回放）
     volumes:
       - ../conf:/etc/zcs:ro
-      - ../www/zstorage:/var/lib/zcs/storage
+      - ../www/zcs_server:/var/lib/zcs/storage
       - ./logs:/var/log/zcs
     ulimits:
       nofile:

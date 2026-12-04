@@ -14,7 +14,7 @@
 docker build -t zcs:latest .
 
 docker run --rm -p 8180:8180 -p 8654:8654 \
-    -v "$PWD/conf:/etc/zcs:ro" -v "$PWD/www/zstorage:/var/lib/zcs/storage" \
+    -v "$PWD/conf:/etc/zcs:ro" -v "$PWD/www/zcs_server:/var/lib/zcs/storage" \
     zcs:latest
 ```
 

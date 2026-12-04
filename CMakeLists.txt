@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.14)
 project(zcs C)
 
-# zstorage 收口版（2026-12）：流媒体/协议/会话全部由 zmedia-server（源码内联）提供，
+# zcs_server 收口版（2026-12）：流媒体/协议/会话全部由 zmedia-server（源码内联）提供，
 # 本工程只保留云存储业务（槽位/PS录制/回放/平台API）与平台对接。
 if (WIN32)
     add_compile_definitions(WIN32_LEAN_AND_MEAN)
@@ -20,7 +20,7 @@ option(ZN_BUILD_EXAMPLES "Build ZCS demo executables" ON)
 option(ZCS_BUILD_FUZZ "Build fuzz targets" OFF)
 
 # 方案B：以 add_subdirectory 内联 zmedia-server 源码（三方库模块依赖）。
-# 改完 zmedia-server 源码后，zstorage 重新构建即生效，无需 install / 拷贝。
+# 改完 zmedia-server 源码后，zcs_server 重新构建即生效，无需 install / 拷贝。
 set(ZMS_SOURCE_DIR "" CACHE PATH "Path to zmedia-server source tree (default: 3rdpart/zmedia-server submodule)")
 if (NOT ZMS_SOURCE_DIR)
     # 优先用 submodule（3rdpart/zmedia-server）；未初始化时回退到同级 ../zmedia-server（本地开发）。
@@ -61,7 +61,7 @@ else ()
 endif ()
 
 # 内联 zmedia-server：以子工程构建 zms 及其传递依赖（znet/zbase/lib*/zmedia_core）。
-# zstorage 只用 RTSP，关闭 WebRTC/SRT；作为子工程时跳过 zms 的安装/示例/测试。
+# zcs_server 只用 RTSP，关闭 WebRTC/SRT；作为子工程时跳过 zms 的安装/示例/测试。
 set(ZMS_AS_SUBPROJECT  ON  CACHE BOOL "" FORCE)
 set(ZMS_ENABLE_WEBRTC  OFF CACHE BOOL "" FORCE)
 set(ZMS_ENABLE_SRT     OFF CACHE BOOL "" FORCE)

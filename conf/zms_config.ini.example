@@ -14,22 +14,22 @@
 # [必填] 本机对外 IP。影响 WebRTC ICE、RTSP/RTMP SDP 的 c= 地址、WebAPI 返回的播放地址。
 #   局域网填内网 IP，公网填公网 IP；启动时会校验它是否在本机网卡上。
 externIP=192.168.1.4
-# [常用] 日志文件（相对进程工作目录）。zstorage 默认写 zcs.log。
+# [常用] 日志文件（相对进程工作目录）。zcs_server 默认写 zcs.log。
 log_file=zcs.log
 # [常用] 日志级别：trace / debug / info / warn / error（数字 0-3 亦可）
 log_level=info
 
 [rtsp]
 # [默认示例] RTSP 端口。内置默认是 554（需要管理员权限），故示例钉为 8554。
-#   回放只走 RTSP，这个端口是 zstorage 对外回放地址的一部分。
+#   回放只走 RTSP，这个端口是 zcs_server 对外回放地址的一部分。
 port=8554
 
 [api]
 # [必填-公网] WebAPI(/index/api/*) 访问密钥；空=只接受本机访问。
-#   公网调用必须设置，zstorage 上报时会带上它。
+#   公网调用必须设置，zcs_server 上报时会带上它。
 secret=
 
-# ── [默认示例] zstorage 不使用 HLS / WebRTC，可显式关掉减少暴露 ─────────────
+# ── [默认示例] zcs_server 不使用 HLS / WebRTC，可显式关掉减少暴露 ─────────────
 #   若你的构建未启用这些模块，留着也无副作用。要启用/调优见 advanced 模板。
 [protocol]
 enable_hls=0

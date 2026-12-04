@@ -25,12 +25,12 @@ REQUIRED_CALLS = (
 # server_runtime_boot() 中必须出现的初始化调用；顺序也受约束：
 # 先打开 DB 再对账，DB 是任务/对象的本地权威。
 BOOT_CALLS = (
-    ("zs_db_open(", "本地 SQLite 打开"),
-    ("zs_record_task_db_recover(", "监听前对账/续做删除"),
-    ("zcs_webapi_host_dispatch_install(", "zstorage 业务 WebAPI 派发"),
+    ("zcs_db_open(", "本地 SQLite 打开"),
+    ("zcs_record_task_db_recover(", "监听前对账/续做删除"),
+    ("zcs_webapi_host_dispatch_install(", "zcs_server 业务 WebAPI 派发"),
     ("zcs_hls_route_install(", "fMP4 HLS 只读路由"),
 )
-BOOT_ORDER = ("zs_db_open(", "zs_record_task_db_recover(")
+BOOT_ORDER = ("zcs_db_open(", "zcs_record_task_db_recover(")
 
 
 def extract_body(text, name):

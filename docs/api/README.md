@@ -1,11 +1,11 @@
-# zstorage 对外接口文档
+# zcs_server 对外接口文档
 
 本目录由 `gen_api_doc.py` 生成，包含两份等价内容：
 
 | 文件 | 用途 |
 |---|---|
 | `index.html` | 自包含静态文档（浏览器直接打开，左侧目录 + 详情） |
-| `zstorage-api.postman_collection.json` | Postman v2.1 集合，**可直接导入** |
+| `zcs_server-api.postman_collection.json` | Postman v2.1 集合，**可直接导入** |
 
 重新生成：
 ```bash
@@ -14,7 +14,7 @@ python docs/api/gen_api_doc.py
 
 ## 导入 Postman
 
-1. Postman → Import → 选择 `zstorage-api.postman_collection.json`。
+1. Postman → Import → 选择 `zcs_server-api.postman_collection.json`。
 2. 打开集合变量，按现场修改：
    - `baseUrl`：`http://<host>:<http_port>`（默认 `http://127.0.0.1:8180`）
    - `host`：设备/IP（用于 RTSP/FLV 出流地址）
@@ -30,8 +30,8 @@ python docs/api/gen_api_doc.py
 
 ## 典型流程
 
-1. 录制：`zstorage/record/start?channel=ch01[&url=rtsp://...]`（不给 url 时默认从 `[storage] pull_host:pull_port` 的 `/live/<channel>` 拉）。
-2. 查询：`zstorage/record/query?channel=ch01&start=<ms>&end=<ms>` → 得到 `slot` 与段起止（UTC ms）。
+1. 录制：`zcs_server/record/start?channel=ch01[&url=rtsp://...]`（不给 url 时默认从 `[storage] pull_host:pull_port` 的 `/live/<channel>` 拉）。
+2. 查询：`zcs_server/record/query?channel=ch01&start=<ms>&end=<ms>` → 得到 `slot` 与段起止（UTC ms）。
 3. 回放：
    - RTSP：`rtsp://<host>:8654/playback/<channel>_<slot>?start=<段内相对ms>`
    - HTTP-FLV：`http://<host>:8180/playback/<channel>_<slot>.flv?start=<ms>&end=<ms>`

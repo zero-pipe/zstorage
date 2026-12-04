@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-生成 zstorage 对外接口文档：
+生成 zcs_server 对外接口文档：
   - index.html                     自包含静态文档（侧边栏 + 详情），风格对齐 zero-web-server/docs/api
-  - zstorage-api.postman_collection.json  Postman v2.1 集合，可直接导入
+  - zcs_server-api.postman_collection.json  Postman v2.1 集合，可直接导入
 运行： python docs/api/gen_api_doc.py
 """
 import json
@@ -51,7 +51,7 @@ GROUPS = [
             {
                 "name": "启动录制任务",
                 "method": "GET",
-                "path": "/index/api/zstorage/record/start",
+                "path": "/index/api/zcs_server/record/start",
                 "desc": "为通道创建录制任务：从 url 拉流并写入 PS 槽位。不给 url 时默认拉本机/媒体服务器的 "
                         "rtsp://<[storage]pull_host>:<pull_port>/live/<channel>（适合 SDK 推到 zms 后从此拉流）。"
                         "重复调用：url 未变则幂等返回成功；url 变化会重建拉流。",
@@ -60,32 +60,32 @@ GROUPS = [
                     p("url", "可选。拉流地址：rtsp:// / rtmp:// / http(s)://...flv / ...m3u8", "rtsp://zms:554/live/ch01"),
                 ],
                 "response": '{"code":0,"msg":"success","data":null}',
-                "source": "src/ops/api/webapi/webapi_zs_record.c",
+                "source": "src/ops/api/webapi/webapi_zcs_record.c",
             },
             {
                 "name": "停止录制任务",
                 "method": "GET",
-                "path": "/index/api/zstorage/record/stop",
+                "path": "/index/api/zcs_server/record/stop",
                 "desc": "停止并移除通道录制任务；触发当前槽位封口。",
                 "params": [p("channel", "通道键", "ch01", True)],
                 "response": '{"code":0,"msg":"success","data":null}',
-                "source": "src/ops/api/webapi/webapi_zs_record.c",
+                "source": "src/ops/api/webapi/webapi_zcs_record.c",
             },
             {
                 "name": "录制任务列表",
                 "method": "GET",
-                "path": "/index/api/zstorage/record/list",
+                "path": "/index/api/zcs_server/record/list",
                 "desc": "列出当前所有录制任务及其状态。",
                 "params": [],
                 "response": '{"code":0,"msg":"success","data":{"total":1,"items":['
                             '{"channel":"ch01","url":"rtsp://127.0.0.1:554/live/ch01",'
                             '"recording":1,"online":1,"startedMs":1700000000000}]}}',
-                "source": "src/ops/api/webapi/webapi_zs_record.c",
+                "source": "src/ops/api/webapi/webapi_zcs_record.c",
             },
             {
                 "name": "查询录像片段",
                 "method": "GET",
-                "path": "/index/api/zstorage/record/query",
+                "path": "/index/api/zcs_server/record/query",
                 "desc": "按时间范围查询命中的槽位片段（时间为 UTC 毫秒）。返回按时间有序的片段列表，"
                         "每条含 slot（槽位号）、段内起止 start/end（UTC ms）、字节数 size。",
                 "params": [
@@ -96,16 +96,16 @@ GROUPS = [
                 "response": '{"code":0,"msg":"success","data":{"total":2,"segments":['
                             '{"channel":"ch01","slot":12,"start":1700000000000,'
                             '"end":1700000060000,"size":314572800}]}}',
-                "source": "src/ops/api/webapi/webapi_zs_record.c",
+                "source": "src/ops/api/webapi/webapi_zcs_record.c",
             },
             {
                 "name": "删除录像槽位",
                 "method": "GET",
-                "path": "/index/api/zstorage/record/delete",
+                "path": "/index/api/zcs_server/record/delete",
                 "desc": "按槽位号删除录像（仅 SEALED 且未被钉住的槽位会真正删除）。",
                 "params": [p("slots", "槽位号 CSV，如 1,2,3", "12,13", True)],
                 "response": '{"code":0,"msg":"success","data":{"deleted":2,"requested":2}}',
-                "source": "src/ops/api/webapi/webapi_zs_record.c",
+                "source": "src/ops/api/webapi/webapi_zcs_record.c",
             },
         ],
     },
@@ -115,17 +115,17 @@ GROUPS = [
             {
                 "name": "节点状态",
                 "method": "GET",
-                "path": "/index/api/zstorage/node/status",
+                "path": "/index/api/zcs_server/node/status",
                 "desc": "云存储容量与任务概况，供平台调度/均衡。",
                 "params": [],
                 "response": '{"code":0,"msg":"success","data":{"slots":128,"freeSlots":96,'
                             '"usedGb":8,"capacityGb":32,"recordingTasks":2}}',
-                "source": "src/ops/api/webapi/webapi_zs_record.c",
+                "source": "src/ops/api/webapi/webapi_zcs_record.c",
             },
             {
                 "name": "回放开始（兼容接口）",
                 "method": "GET",
-                "path": "/index/api/zstorage/playback/start",
+                "path": "/index/api/zcs_server/playback/start",
                 "desc": "兼容保留。定位槽位并登记起始偏移；实际回放请直接用 RTSP/HTTP-FLV 地址。"
                         "回放为纯 RTSP/FLV，本接口不再负责打开运行中的流。",
                 "params": [
@@ -137,19 +137,19 @@ GROUPS = [
                 ],
                 "response": '{"code":0,"msg":"success","data":{"app":"playback",'
                             '"stream":"ch01_12","slot":12,"start":5000,"duration":60000}}',
-                "source": "src/ops/api/webapi/webapi_zs_playback.c",
+                "source": "src/ops/api/webapi/webapi_zcs_playback.c",
             },
             {
                 "name": "回放停止（兼容接口）",
                 "method": "GET",
-                "path": "/index/api/zstorage/playback/stop",
+                "path": "/index/api/zcs_server/playback/stop",
                 "desc": "兼容保留。请求停止回放源；若仍有读者/lane 在使用则延后到空闲回收。",
                 "params": [
                     p("app", "可选。回放 app，默认 playback", "playback"),
                     p("stream", "流名", "ch01_12", True),
                 ],
                 "response": '{"code":0,"msg":"success","data":null}',
-                "source": "src/ops/api/webapi/webapi_zs_playback.c",
+                "source": "src/ops/api/webapi/webapi_zcs_playback.c",
             },
             {
                 "name": "录像文件下载",
@@ -528,9 +528,9 @@ code{background:#f1f5f9;padding:1px 4px;border-radius:3px;font-family:ui-monospa
 """
     parts = []
     parts.append('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">')
-    parts.append('<title>zstorage 对外接口文档</title><style>%s</style></head><body>' % css)
+    parts.append('<title>zcs_server 对外接口文档</title><style>%s</style></head><body>' % css)
     # sidebar
-    parts.append('<nav id="side"><h1>zstorage 对外接口文档</h1>')
+    parts.append('<nav id="side"><h1>zcs_server 对外接口文档</h1>')
     parts.append('<div class="cat">约定</div>')
     parts.append('<a class="route-link" href="#intro">baseUrl / secret / 响应码</a>')
     idx = 0
@@ -551,7 +551,7 @@ code{background:#f1f5f9;padding:1px 4px;border-radius:3px;font-family:ui-monospa
     for n, t, d in COMMON_RESP_FIELDS:
         parts.append('<tr><td><code>%s</code></td><td>%s</td><td>%s</td></tr>' % (n, t, d))
     parts.append('</tbody></table>')
-    parts.append('<p class="src">Postman 集合：<code>docs/api/zstorage-api.postman_collection.json</code>，导入后修改变量 '
+    parts.append('<p class="src">Postman 集合：<code>docs/api/zcs_server-api.postman_collection.json</code>，导入后修改变量 '
                  'baseUrl / secret 即可。</p></section>')
     # details
     idx = 0
@@ -666,8 +666,8 @@ def postman_collection():
 
     return {
         "info": {
-            "name": "zstorage 对外接口",
-            "description": "云存储节点 zstorage 控制面 API + 回放出流地址。导入后设置变量 baseUrl/secret 即可调用。",
+            "name": "zcs_server 对外接口",
+            "description": "云存储节点 zcs_server 控制面 API + 回放出流地址。导入后设置变量 baseUrl/secret 即可调用。",
             "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
         },
         "variable": [
@@ -688,10 +688,10 @@ def postman_collection():
 def main():
     with open(os.path.join(OUT_DIR, "index.html"), "w", encoding="utf-8") as f:
         f.write(html_doc())
-    with open(os.path.join(OUT_DIR, "zstorage-api.postman_collection.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(OUT_DIR, "zcs_server-api.postman_collection.json"), "w", encoding="utf-8") as f:
         json.dump(postman_collection(), f, ensure_ascii=False, indent=2)
     print("generated: docs/api/index.html")
-    print("generated: docs/api/zstorage-api.postman_collection.json")
+    print("generated: docs/api/zcs_server-api.postman_collection.json")
 
 
 if __name__ == "__main__":

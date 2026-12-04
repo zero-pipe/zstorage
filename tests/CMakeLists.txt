@@ -14,12 +14,12 @@ function(zcs_add_test name)
 endfunction()
 
 # 云存储业务单测
-zcs_add_test(test_zstorage_slot)
-zcs_add_test(test_zstorage_pool)
-zcs_add_test(test_zs_clock)
-zcs_add_test(test_zs_db)
-zcs_add_test(test_zs_sink_gc)
-zcs_add_test(test_zs_settings)
+zcs_add_test(test_zcs_server_slot)
+zcs_add_test(test_zcs_server_pool)
+zcs_add_test(test_zcs_clock)
+zcs_add_test(test_zcs_db)
+zcs_add_test(test_zcs_sink_gc)
+zcs_add_test(test_zcs_settings)
 
 # 错误码风格检查（docs/stream-pipeline.md 第 7.1 节）：
 # zn_err_t 函数不得 return -1（-1 == ZN_ERR_NOMEM）。
@@ -48,24 +48,24 @@ if(ZN_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
         LABELS "integration"
         TIMEOUT 120
         ENVIRONMENT "ZCS_SERVER_BIN=$<TARGET_FILE:zcs-cli>")
-    add_test(NAME zs_record_playback_e2e
+    add_test(NAME zcs_record_playback_e2e
              COMMAND ${Python3_EXECUTABLE}
-                     ${PROJECT_SOURCE_DIR}/tests/zs_record_playback_e2e.py)
-    set_tests_properties(zs_record_playback_e2e PROPERTIES
+                     ${PROJECT_SOURCE_DIR}/tests/zcs_record_playback_e2e.py)
+    set_tests_properties(zcs_record_playback_e2e PROPERTIES
         LABELS "integration"
         TIMEOUT 180
         ENVIRONMENT "ZCS_SERVER_BIN=$<TARGET_FILE:zcs-cli>;FFMPEG=E:/13_zero/tools/ffmpeg/bin/ffmpeg.exe;FFPROBE=E:/13_zero/tools/ffmpeg/bin/ffprobe.exe")
-    add_test(NAME zs_crash_recovery_e2e
+    add_test(NAME zcs_crash_recovery_e2e
              COMMAND ${Python3_EXECUTABLE}
-                     ${PROJECT_SOURCE_DIR}/tests/zs_crash_recovery_e2e.py)
-    set_tests_properties(zs_crash_recovery_e2e PROPERTIES
+                     ${PROJECT_SOURCE_DIR}/tests/zcs_crash_recovery_e2e.py)
+    set_tests_properties(zcs_crash_recovery_e2e PROPERTIES
         LABELS "integration"
         TIMEOUT 240
         ENVIRONMENT "ZCS_SERVER_BIN=$<TARGET_FILE:zcs-cli>;FFMPEG=E:/13_zero/tools/ffmpeg/bin/ffmpeg.exe")
-    add_test(NAME zs_formats_e2e
+    add_test(NAME zcs_formats_e2e
              COMMAND ${Python3_EXECUTABLE}
-                     ${PROJECT_SOURCE_DIR}/tests/zs_formats_e2e.py)
-    set_tests_properties(zs_formats_e2e PROPERTIES
+                     ${PROJECT_SOURCE_DIR}/tests/zcs_formats_e2e.py)
+    set_tests_properties(zcs_formats_e2e PROPERTIES
         LABELS "integration"
         TIMEOUT 240
         ENVIRONMENT "ZCS_SERVER_BIN=$<TARGET_FILE:zcs-cli>;FFMPEG=E:/13_zero/tools/ffmpeg/bin/ffmpeg.exe;FFPROBE=E:/13_zero/tools/ffmpeg/bin/ffprobe.exe")

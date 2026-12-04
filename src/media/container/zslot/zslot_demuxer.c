@@ -1,5 +1,5 @@
 /**
- * @file zs_slot_demuxer.c
+ * @file zcs_slot_demuxer.c
  * @brief `.zslot` 容器 demuxer：把槽位数据区当 MPEG-PS 文件读。
  *
  * 槽位文件不是连续 PS 流：Zone A/B 是头和索引，Zone C 才是 PS 数据区，
@@ -17,7 +17,7 @@
 #include "zms/media/codec/h264/h264_es.h"
 #include "zms/media/codec/h265/h265_es.h"
 #include "zms/media/codec/h264/h264_over_rtmp.h"
-#include "storage/zs_slot.h"
+#include "storage/zcs_slot.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,13 +29,13 @@
  * 并把该帧丢弃（静默），表现为回放里凭空跳过大段、PTS 前跳——正是“播一段就卡/跳”
  * 的根因。块越大越容易越过水位。取 16KB：典型 ~45 字节/槽、帧更密也仍远低于水位，
  * 使 file_reader 在每个小块之后都能按高水位停下来，永不溢出丢帧。 */
-#define ZS_DEMUX_CHUNK (16u * 1024u)
-#define ZS_DEMUX_TRACK_VIDEO 1u
-#define ZS_DEMUX_TRACK_AUDIO 2u
+#define ZCS_DEMUX_CHUNK (16u * 1024u)
+#define ZCS_DEMUX_TRACK_VIDEO 1u
+#define ZCS_DEMUX_TRACK_AUDIO 2u
 
-typedef struct zs_slot_ctx {
+typedef struct zcs_slot_ctx {
     zms_container_demux_opts cfg;
-    zs_slot *slot;
+    zcs_slot *slot;
     FILE *fp;
 
     zms_mpegps_demuxer *ps;
@@ -57,12 +57,12 @@ typedef struct zs_slot_ctx {
     uint32_t height;
 
     int eof;
-    uint8_t buf[ZS_DEMUX_CHUNK];
-} zs_slot_ctx;
+    uint8_t buf[ZCS_DEMUX_CHUNK];
+} zcs_slot_ctx;
 
 /* ── PS 解出的帧 -> 容器包 ──────────────────────────────────────────────── */
 
-static void zs_demux_emit_config(zs_slot_ctx *c, zms_codec_id codec, const uint8_t *data,
+static void zcs_demux_emit_config(zcs_slot_ctx *c, zms_codec_id codec, const uint8_t *data,
                                  size_t len, uint32_t sample_rate, uint32_t channels)
 {
     zms_container_packet pkt;
@@ -74,7 +74,7 @@ static void zs_demux_emit_config(zs_slot_ctx *c, zms_codec_id codec, const uint8
     pkt.kind = ZMS_CONTAINER_PKT_MP4_SAMPLE;
     pkt.codec = codec;
     pkt.config = 1;
-    pkt.track_id = codec == ZMS_CODEC_AAC ? ZS_DEMUX_TRACK_AUDIO : ZS_DEMUX_TRACK_VIDEO;
+    pkt.track_id = codec == ZMS_CODEC_AAC ? ZCS_DEMUX_TRACK_AUDIO : ZCS_DEMUX_TRACK_VIDEO;
     pkt.data = data;
     pkt.len = len;
     pkt.width = (uint16_t)c->width;
@@ -85,7 +85,7 @@ static void zs_demux_emit_config(zs_slot_ctx *c, zms_codec_id codec, const uint8
 }
 
 /* 从帧内联参数集合成 FLV 风格 sequence header（与 MP4 路径给 file_reader 的一致）。 */
-static void zs_demux_try_video_config(zs_slot_ctx *c, const uint8_t *data, size_t len)
+static void zcs_demux_try_video_config(zcs_slot_ctx *c, const uint8_t *data, size_t len)
 {
     const uint8_t *sps = NULL;
     const uint8_t *pps = NULL;
@@ -110,7 +110,7 @@ static void zs_demux_try_video_config(zs_slot_ctx *c, const uint8_t *data, size_
         if (out_len <= 5) {
             return;
         }
-        zs_demux_emit_config(c, ZMS_CODEC_H264, out + 5, out_len - 5, 0, 0);
+        zcs_demux_emit_config(c, ZMS_CODEC_H264, out + 5, out_len - 5, 0, 0);
     } else if (c->video_codec == ZMS_CODEC_H265) {
         const uint8_t *vps = NULL;
         size_t vps_len = 0;
@@ -127,7 +127,7 @@ static void zs_demux_try_video_config(zs_slot_ctx *c, const uint8_t *data, size_
             hvcc_len == 0) {
             return;
         }
-        zs_demux_emit_config(c, ZMS_CODEC_H265, hvcc, hvcc_len, 0, 0);
+        zcs_demux_emit_config(c, ZMS_CODEC_H265, hvcc, hvcc_len, 0, 0);
     }
 }
 
@@ -136,18 +136,18 @@ static void zs_demux_try_video_config(zs_slot_ctx *c, const uint8_t *data, size_
  * duration / drop_until_sync、RTP 锚点、播放器进度条全部用段内相对毫秒。
  * 不在这里归一化，任何非 0 seek 都会把 reader 跳到约 1.6e7 ms 之外的位置，
  * fifo 永远填不进目标帧，出站泵就一直 lag 满 + peek 失败刷日志。 */
-#define ZS_TS_WRAP_MS 95443717u /* 2^33 / 90k：PES 33 位时间戳的毫秒回绕周期 */
+#define ZCS_TS_WRAP_MS 95443717u /* 2^33 / 90k：PES 33 位时间戳的毫秒回绕周期 */
 
 /* PS 帧时间戳是 33 位 90kHz，解出来除 90 得到毫秒，所以它的刻度是 utc_ms 截断
  * 到 26.5 小时周期，和索引里的 64 位 UTC 不是同一条刻度。直接把两者相减会得到
  * 负数并全部钳成 0（表现为 RTP 时间戳恒定、播放不前进），必须先换算到同一域。 */
-static uint32_t zs_utc_to_ts_domain(uint64_t utc_ms)
+static uint32_t zcs_utc_to_ts_domain(uint64_t utc_ms)
 {
     uint64_t ticks = utc_ms * 90000u / 1000u;
     return (uint32_t)((ticks & 0x1FFFFFFFFull) / 90u);
 }
 
-static uint32_t zs_demux_rel_ms(zs_slot_ctx *c, uint32_t ts_ms)
+static uint32_t zcs_demux_rel_ms(zcs_slot_ctx *c, uint32_t ts_ms)
 {
     int64_t diff;
 
@@ -156,7 +156,7 @@ static uint32_t zs_demux_rel_ms(zs_slot_ctx *c, uint32_t ts_ms)
     }
     diff = (int64_t)ts_ms - (int64_t)c->first_kf_ts;
     if (diff < -2000) {
-        diff += (int64_t)ZS_TS_WRAP_MS;
+        diff += (int64_t)ZCS_TS_WRAP_MS;
     }
     if (diff < 0) {
         diff = 0;
@@ -164,9 +164,9 @@ static uint32_t zs_demux_rel_ms(zs_slot_ctx *c, uint32_t ts_ms)
     return (uint32_t)diff;
 }
 
-static void zs_demux_on_frame(const zms_frame *frame, void *user)
+static void zcs_demux_on_frame(const zms_frame *frame, void *user)
 {
-    zs_slot_ctx *c = (zs_slot_ctx *)user;
+    zcs_slot_ctx *c = (zcs_slot_ctx *)user;
     zms_container_packet pkt;
 
     if (!c || !frame || !c->cfg.on_packet || !frame->data || frame->size == 0) {
@@ -180,15 +180,15 @@ static void zs_demux_on_frame(const zms_frame *frame, void *user)
         c->audio_codec = frame->codec;
     }
     if (frame->track == ZMS_TRACK_VIDEO && frame->keyframe) {
-        zs_demux_try_video_config(c, frame->data, frame->size);
+        zcs_demux_try_video_config(c, frame->data, frame->size);
     }
 
     memset(&pkt, 0, sizeof(pkt));
     pkt.kind = ZMS_CONTAINER_PKT_MP4_SAMPLE;
-    pkt.track_id = frame->track == ZMS_TRACK_AUDIO ? ZS_DEMUX_TRACK_AUDIO : ZS_DEMUX_TRACK_VIDEO;
+    pkt.track_id = frame->track == ZMS_TRACK_AUDIO ? ZCS_DEMUX_TRACK_AUDIO : ZCS_DEMUX_TRACK_VIDEO;
     pkt.codec = frame->codec;
-    pkt.pts_ms = zs_demux_rel_ms(c, (uint32_t)frame->pts_ms);
-    pkt.dts_ms = zs_demux_rel_ms(c, frame->dts_ms ? (uint32_t)frame->dts_ms : (uint32_t)frame->pts_ms);
+    pkt.pts_ms = zcs_demux_rel_ms(c, (uint32_t)frame->pts_ms);
+    pkt.dts_ms = zcs_demux_rel_ms(c, frame->dts_ms ? (uint32_t)frame->dts_ms : (uint32_t)frame->pts_ms);
     pkt.key = frame->keyframe ? 1 : 0;
     pkt.data = frame->data;
     pkt.len = frame->size;
@@ -197,7 +197,7 @@ static void zs_demux_on_frame(const zms_frame *frame, void *user)
 
 /* ── 槽位 -> PS 喂入 ────────────────────────────────────────────────────── */
 
-static int zs_demux_feed_more(zs_slot_ctx *c)
+static int zcs_demux_feed_more(zcs_slot_ctx *c)
 {
     uint64_t remain;
     size_t want;
@@ -207,8 +207,8 @@ static int zs_demux_feed_more(zs_slot_ctx *c)
         return 0;
     }
     remain = c->data_end - c->read_off;
-    want = (size_t)(remain < (uint64_t)ZS_DEMUX_CHUNK ? remain : ZS_DEMUX_CHUNK);
-    if (zs_slot_pread(c->slot, c->buf, want, c->read_off) != 0) {
+    want = (size_t)(remain < (uint64_t)ZCS_DEMUX_CHUNK ? remain : ZCS_DEMUX_CHUNK);
+    if (zcs_slot_pread(c->slot, c->buf, want, c->read_off) != 0) {
         return -1;
     }
     c->read_off += want;
@@ -218,16 +218,16 @@ static int zs_demux_feed_more(zs_slot_ctx *c)
     return 1;
 }
 
-typedef struct zs_probe_ctx {
+typedef struct zcs_probe_ctx {
     zms_codec_id video;
     zms_codec_id audio;
     uint32_t width;
     uint32_t height;
-} zs_probe_ctx;
+} zcs_probe_ctx;
 
-static void zs_probe_on_frame(const zms_frame *frame, void *user)
+static void zcs_probe_on_frame(const zms_frame *frame, void *user)
 {
-    zs_probe_ctx *pr = (zs_probe_ctx *)user;
+    zcs_probe_ctx *pr = (zcs_probe_ctx *)user;
 
     if (!pr || !frame) {
         return;
@@ -244,19 +244,19 @@ static void zs_probe_on_frame(const zms_frame *frame, void *user)
  * 帧要到第一块数据喂进去才有。这里用一次性 demuxer 读前几块拿到 codec，
  * 随后销毁重建，正式回放不会丢帧。
  */
-static void zs_demux_probe_codecs(zs_slot_ctx *c)
+static void zcs_demux_probe_codecs(zcs_slot_ctx *c)
 {
     zms_mpegps_demuxer_opts popts;
     zms_mpegps_demuxer *probe;
-    zs_probe_ctx pr;
-    uint64_t off = zs_slot_data_start(c->slot);
+    zcs_probe_ctx pr;
+    uint64_t off = zcs_slot_data_start(c->slot);
     int rounds;
 
     memset(&pr, 0, sizeof(pr));
     pr.video = ZMS_CODEC_INVALID;
     pr.audio = ZMS_CODEC_INVALID;
     memset(&popts, 0, sizeof(popts));
-    popts.on_frame = zs_probe_on_frame;
+    popts.on_frame = zcs_probe_on_frame;
     popts.user = &pr;
     probe = zms_mpegps_demuxer_create(&popts);
     if (!probe) {
@@ -264,9 +264,9 @@ static void zs_demux_probe_codecs(zs_slot_ctx *c)
     }
     for (rounds = 0; rounds < 8 && off < c->data_end; ++rounds) {
         uint64_t remain = c->data_end - off;
-        size_t want = (size_t)(remain < (uint64_t)ZS_DEMUX_CHUNK ? remain : ZS_DEMUX_CHUNK);
+        size_t want = (size_t)(remain < (uint64_t)ZCS_DEMUX_CHUNK ? remain : ZCS_DEMUX_CHUNK);
 
-        if (zs_slot_pread(c->slot, c->buf, want, off) != 0) {
+        if (zcs_slot_pread(c->slot, c->buf, want, off) != 0) {
             break;
         }
         off += want;
@@ -282,14 +282,14 @@ static void zs_demux_probe_codecs(zs_slot_ctx *c)
 
 /* ── vtable ─────────────────────────────────────────────────────────────── */
 
-static void *zs_demux_create(const zms_container_demux_opts *opts)
+static void *zcs_demux_create(const zms_container_demux_opts *opts)
 {
-    zs_slot_ctx *c;
+    zcs_slot_ctx *c;
 
     if (!opts || !opts->on_packet) {
         return NULL;
     }
-    c = (zs_slot_ctx *)calloc(1, sizeof(*c));
+    c = (zcs_slot_ctx *)calloc(1, sizeof(*c));
     if (!c) {
         return NULL;
     }
@@ -297,96 +297,96 @@ static void *zs_demux_create(const zms_container_demux_opts *opts)
     return c;
 }
 
-static void zs_demux_close(zs_slot_ctx *c)
+static void zcs_demux_close(zcs_slot_ctx *c)
 {
     if (c->ps) {
         zms_mpegps_demuxer_destroy(c->ps);
         c->ps = NULL;
     }
     if (c->slot) {
-        zs_slot_close(c->slot);
+        zcs_slot_close(c->slot);
         c->slot = NULL;
     }
     c->ps_open = 0;
 }
 
-static void zs_demux_destroy(void *ctx)
+static void zcs_demux_destroy(void *ctx)
 {
-    zs_slot_ctx *c = (zs_slot_ctx *)ctx;
+    zcs_slot_ctx *c = (zcs_slot_ctx *)ctx;
 
     if (!c) {
         return;
     }
-    zs_demux_close(c);
+    zcs_demux_close(c);
     free(c);
 }
 
-static zn_err_t zs_demux_open(void *ctx, const char *path)
+static zn_err_t zcs_demux_open(void *ctx, const char *path)
 {
-    zs_slot_ctx *c = (zs_slot_ctx *)ctx;
-    zs_keyframe_entry first;
-    zs_keyframe_entry last;
+    zcs_slot_ctx *c = (zcs_slot_ctx *)ctx;
+    zcs_keyframe_entry first;
+    zcs_keyframe_entry last;
     zms_mpegps_demuxer_opts popts;
     uint32_t n;
 
     if (!c || !path || !path[0]) {
         return ZN_ERR_INVALID;
     }
-    zs_demux_close(c);
-    c->slot = zs_slot_open(path);
+    zcs_demux_close(c);
+    c->slot = zcs_slot_open(path);
     if (!c->slot) {
         return ZN_ERR_IO;
     }
-    n = zs_slot_keyframe_count(c->slot);
-    if (n == 0 || zs_slot_get_keyframe(c->slot, 0, &first) != 0 ||
-        zs_slot_get_keyframe(c->slot, n - 1u, &last) != 0) {
-        zs_demux_close(c);
+    n = zcs_slot_keyframe_count(c->slot);
+    if (n == 0 || zcs_slot_get_keyframe(c->slot, 0, &first) != 0 ||
+        zcs_slot_get_keyframe(c->slot, n - 1u, &last) != 0) {
+        zcs_demux_close(c);
         return ZN_ERR_INVALID;
     }
     c->first_kf_ms = first.utc_ms;
-    c->first_kf_ts = zs_utc_to_ts_domain(first.utc_ms);
+    c->first_kf_ts = zcs_utc_to_ts_domain(first.utc_ms);
     c->last_kf_ms = last.utc_ms;
     /* 段尾以槽位头为准：封口时已把 seg_end 推进到真实末帧（含最后 GOP 尾部）。
      * 老槽位/异常恢复的槽位 seg_end 可能仍等于最后关键帧，做一次兜底。 */
-    c->seg_end_ms = zs_slot_segment_end_ms(c->slot);
+    c->seg_end_ms = zcs_slot_segment_end_ms(c->slot);
     if (c->seg_end_ms < c->last_kf_ms) {
         c->seg_end_ms = c->last_kf_ms;
     }
-    c->data_end = zs_slot_write_offset(c->slot);
-    c->read_off = zs_slot_data_start(c->slot);
+    c->data_end = zcs_slot_write_offset(c->slot);
+    c->read_off = zcs_slot_data_start(c->slot);
     c->next_idx_utc = first.utc_ms;
     c->eof = 0;
     c->has_video = 0;
     c->has_audio = 0;
 
     memset(&popts, 0, sizeof(popts));
-    popts.on_frame = zs_demux_on_frame;
+    popts.on_frame = zcs_demux_on_frame;
     popts.user = c;
     c->ps = zms_mpegps_demuxer_create(&popts);
     if (!c->ps) {
-        zs_demux_close(c);
+        zcs_demux_close(c);
         return ZN_ERR_NOMEM;
     }
     c->ps_open = 1;
-    zs_demux_probe_codecs(c);
+    zcs_demux_probe_codecs(c);
     return ZN_OK;
 }
 
-static void zs_demux_close_op(void *ctx)
+static void zcs_demux_close_op(void *ctx)
 {
-    zs_demux_close((zs_slot_ctx *)ctx);
+    zcs_demux_close((zcs_slot_ctx *)ctx);
 }
 
-static int zs_demux_pump(void *ctx)
+static int zcs_demux_pump(void *ctx)
 {
-    zs_slot_ctx *c = (zs_slot_ctx *)ctx;
+    zcs_slot_ctx *c = (zcs_slot_ctx *)ctx;
     int rc;
 
     if (!c || !c->slot || !c->ps_open || c->eof) {
         return 0;
     }
     /* 每次 pump 读一块并喂给 PS；有帧回调自然产生，无帧也返回 1（推进了一步）。 */
-    rc = zs_demux_feed_more(c);
+    rc = zcs_demux_feed_more(c);
     if (rc <= 0) {
         return rc;
     }
@@ -394,10 +394,10 @@ static int zs_demux_pump(void *ctx)
 }
 
 /* 定位到 <= target 的最近关键帧，并把数据区读指针挪到该关键帧的 PS 包处。 */
-static zn_err_t zs_demux_seek(void *ctx, int64_t *seek_ms)
+static zn_err_t zcs_demux_seek(void *ctx, int64_t *seek_ms)
 {
-    zs_slot_ctx *c = (zs_slot_ctx *)ctx;
-    zs_keyframe_entry e;
+    zcs_slot_ctx *c = (zcs_slot_ctx *)ctx;
+    zcs_keyframe_entry e;
     int64_t abs_ms;
 
     if (!c || !c->slot || !seek_ms) {
@@ -407,7 +407,7 @@ static zn_err_t zs_demux_seek(void *ctx, int64_t *seek_ms)
     if (abs_ms < (int64_t)c->first_kf_ms) {
         abs_ms = (int64_t)c->first_kf_ms;
     }
-    if (zs_slot_find(c->slot, (uint64_t)abs_ms, &e) != 0) {
+    if (zcs_slot_find(c->slot, (uint64_t)abs_ms, &e) != 0) {
         return ZN_ERR_INVALID; /* 早于首个关键帧 */
     }
     c->read_off = e.file_offset;
@@ -416,9 +416,9 @@ static zn_err_t zs_demux_seek(void *ctx, int64_t *seek_ms)
     return ZN_OK;
 }
 
-static uint64_t zs_demux_duration(void *ctx)
+static uint64_t zcs_demux_duration(void *ctx)
 {
-    zs_slot_ctx *c = (zs_slot_ctx *)ctx;
+    zcs_slot_ctx *c = (zcs_slot_ctx *)ctx;
 
     if (!c || !c->slot || c->seg_end_ms <= c->first_kf_ms) {
         return 0;
@@ -427,7 +427,7 @@ static uint64_t zs_demux_duration(void *ctx)
     return c->seg_end_ms - c->first_kf_ms;
 }
 
-static zn_err_t zs_demux_feed(void *ctx, const uint8_t *buf, size_t len)
+static zn_err_t zcs_demux_feed(void *ctx, const uint8_t *buf, size_t len)
 {
     (void)ctx;
     (void)buf;
@@ -435,7 +435,7 @@ static zn_err_t zs_demux_feed(void *ctx, const uint8_t *buf, size_t len)
     return ZN_ERR_INVALID;
 }
 
-static zn_err_t zs_demux_input_tag(void *ctx, uint8_t type_id, const uint8_t *body, size_t len,
+static zn_err_t zcs_demux_input_tag(void *ctx, uint8_t type_id, const uint8_t *body, size_t len,
                                    uint32_t tag_dts_ms)
 {
     (void)ctx;
@@ -450,16 +450,16 @@ static zn_err_t zs_demux_input_tag(void *ctx, uint8_t type_id, const uint8_t *bo
 void zms_container_demux_zslot_codecs(void *ctx, zms_codec_id *video, zms_codec_id *audio);
 
 const zms_container_demuxer_ops zms_container_zslot_ops = {
-    ZMS_CONTAINER_ZSLOT, "zslot",       zs_demux_create, zs_demux_destroy,
-    zs_demux_feed,       zs_demux_input_tag, zs_demux_open, zs_demux_close_op,
-    zs_demux_pump,       zs_demux_seek,      zs_demux_duration,
+    ZMS_CONTAINER_ZSLOT, "zslot",       zcs_demux_create, zcs_demux_destroy,
+    zcs_demux_feed,       zcs_demux_input_tag, zcs_demux_open, zcs_demux_close_op,
+    zcs_demux_pump,       zcs_demux_seek,      zcs_demux_duration,
     zms_container_demux_zslot_codecs,
 };
 
 /* 供 file_reader 判断容器后取 codec。 */
 void zms_container_demux_zslot_codecs(void *ctx, zms_codec_id *video, zms_codec_id *audio)
 {
-    zs_slot_ctx *c = (zs_slot_ctx *)ctx;
+    zcs_slot_ctx *c = (zcs_slot_ctx *)ctx;
 
     if (video) {
         *video = c ? c->video_codec : ZMS_CODEC_INVALID;

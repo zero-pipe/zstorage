@@ -1,7 +1,7 @@
 # ═══════════════════════════════════════════════════════════════════════════
-# zstorage 业务配置（config.ini）
+# zcs_server 业务配置（config.ini）
 #
-# 只配置 zstorage 自己：zms 定位、存储池、本地数据库、存储侧回调。
+# 只配置 zcs_server 自己：zms 定位、存储池、本地数据库、存储侧回调。
 # 流媒体/协议/端口/媒体 webhook 在 [zms] 指向的 zms_config.ini，两份边界互不重叠。
 # 服务端事实（externIP / 端口 / [api] secret）以 zms_config.ini 为准，启动后自动读取。
 #
@@ -29,7 +29,7 @@ file=zms_config.ini
 # [必填] 1=启用云存储；0=仅做通用流媒体转发
 enable=1
 # [必填] 槽位目录（建议独立盘；写绝对路径更稳，避免受启动目录影响）
-dir=./www/zstorage
+dir=./www/zcs_server
 # [必填] 存储池总容量(GB)，2048=2TB
 capacity_gb=2048
 
@@ -37,7 +37,7 @@ capacity_gb=2048
 # [默认] 录像保留天数
 retention_days=7
 # [默认] 本存储节点唯一 id（与 zms 的 media_server_id 各是各的）
-server_id=zstorage
+server_id=zcs_server
 # [必填] 拉流兜底主机：任务不给 URL 时按 rtsp://<host>:<port>/live/<ch> 拼
 pull_host=127.0.0.1
 # [默认] 拉流兜底端口
@@ -65,13 +65,13 @@ default_format=1
 
 [db]
 # [默认] 本地 SQLite：录制任务/录像对象/删除队列的权威清单，崩溃重启据此续录续删。
-#        留空则退化为纯扫盘；留空时默认路径为 <storage.dir>/zstorage.db。
-path=./www/zstorage/zstorage.db
+#        留空则退化为纯扫盘；留空时默认路径为 <storage.dir>/zcs_server.db。
+path=./www/zcs_server/zcs_server.db
 # [默认] 1=启动时按 want=1 的任务自动恢复；0=只标记中断等平台重下发
 auto_resume=1
 
 [callback]
-# 存储侧回调（由 zstorage 自己投递）。原 [hook] 更名，避免与 zms_config.ini 的 [hook]
+# 存储侧回调（由 zcs_server 自己投递）。原 [hook] 更名，避免与 zms_config.ini 的 [hook]
 # 同名歧义；旧名 [hook] 仍兼容。
 # [必改] 回调基地址：scheme://host[:port][/公共前缀]。各事件只写相对路径，
 #        加载后拼成完整 URL —— 换 IP/端口/域名只改这一处。

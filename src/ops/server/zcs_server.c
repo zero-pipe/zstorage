@@ -13,11 +13,11 @@
 #include "zms/publish/ingest/common/protocol_opts.h"
 #include "zms/pull/proxy.h"
 #include "zms/ops/api/webhook/webhook_client.h"
-#include "zcs/config/zs_settings.h"
-#include "zcs/storage/zs_db.h"
-#include "host/zs_storage_hook.h"
-#include "zcs/egress/recorder/egress_zs_recorder.h"
-#include "zcs/egress/recorder/zs_record_task.h"
+#include "zcs/config/zcs_settings.h"
+#include "zcs/storage/zcs_db.h"
+#include "host/zcs_storage_hook.h"
+#include "zcs/egress/recorder/egress_zcs_recorder.h"
+#include "zcs/egress/recorder/zcs_record_task.h"
 #include "zms/ops/config/pull_ssl.h"
 #include "zms/session/http/http_server.h"
 #include "zms/session/rtmp/rtmp_server.h"
@@ -40,11 +40,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-/** zstorage 宿主 WebAPI 路由安装（webapi_zs_host.c） */
+/** zcs_server 宿主 WebAPI 路由安装（webapi_zcs_host.c） */
 void zcs_webapi_host_dispatch_install(void);
-/** fMP4 录像是 HLS 目录：注册 /zstorage/hls/<object>/<file> 文件路由。 */
+/** fMP4 录像是 HLS 目录：注册 /zcs_server/hls/<object>/<file> 文件路由。 */
 void zcs_hls_route_install(void);
-/** zstorage 独有的 .zslot demuxer（zms 只提供容器 ID/接口） */
+/** zcs_server 独有的 .zslot demuxer（zms 只提供容器 ID/接口） */
 extern const zms_container_demuxer_ops zms_container_zslot_ops;
 
 /** destroy 时排空 poller async 的等待（ms）；过短易漏掉跨线程 buf release */
@@ -68,7 +68,7 @@ extern const zms_container_demuxer_ops zms_container_zslot_ops;
 
 struct zms_server {
     zms_config cfg;
-    zs_settings zs_cfg;
+    zcs_settings zcs_cfg;
     zn_poller_pool *poller_pool;
     zn_poller *main_poller;
     unsigned poller_count;
@@ -188,7 +188,7 @@ static int zms_server_slot_path_resolver(const char *app, const char *stream, ch
     if (slot == 0) {
         return -1;
     }
-    return zcs_zs_record_slot_path((uint32_t)slot, out, cap);
+    return zcs_record_slot_path((uint32_t)slot, out, cap);
 }
 
 static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
@@ -202,24 +202,24 @@ static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
     zms_vod_config_apply(&s->cfg);
     /* 回放纯 RTSP：DESCRIBE 时按 stream 末尾数字定位槽位文件，直接打开 .zslot 源。 */
     zms_vod_set_slot_resolver(zms_server_slot_path_resolver);
-    zcs_zs_recorder_configure(&s->zs_cfg);
+    zcs_recorder_configure(&s->zcs_cfg);
     /* SQLite 是任务/对象清单的权威；空路径降级为纯扫盘。 */
-    if (s->zs_cfg.enable) {
-        char db_path[ZS_SETTINGS_PATH_MAX];
+    if (s->zcs_cfg.enable) {
+        char db_path[ZCS_SETTINGS_PATH_MAX];
 
-        if (s->zs_cfg.db_path[0]) {
-            snprintf(db_path, sizeof(db_path), "%s", s->zs_cfg.db_path);
+        if (s->zcs_cfg.db_path[0]) {
+            snprintf(db_path, sizeof(db_path), "%s", s->zcs_cfg.db_path);
         } else {
-            snprintf(db_path, sizeof(db_path), "%s/zstorage.db", s->zs_cfg.dir);
+            snprintf(db_path, sizeof(db_path), "%s/zcs_server.db", s->zcs_cfg.dir);
         }
-        if (zs_db_open(db_path) == 0) {
+        if (zcs_db_open(db_path) == 0) {
             /* 监听前对账：盘上封口槽位入 DB，续做未完成的删除。 */
-            zs_record_task_db_recover();
+            zcs_record_task_db_recover();
         } else {
             zn_warn("[db] open failed, fallback to slot scan: %s", db_path);
         }
     }
-    zs_storage_hook_configure(&s->zs_cfg);
+    zcs_storage_hook_configure(&s->zcs_cfg);
     zms_buf_pool_init(&s->cfg);
     /* 0 会让所有异步 IO 退化到 poller 线程上同步执行：强制至少 1 个线程。 */
     zms_vod_thread_pool_init(s->cfg.general.vod_work_threads > 0 ? s->cfg.general.vod_work_threads
@@ -236,9 +236,9 @@ static zn_err_t server_runtime_boot(zms_server *s, const char *log_override)
 
     zn_platform_init();
     zms_modules_register_all();
-    /* .zslot 是 zstorage 私有容器：注册到 libzms 的 demuxer 表后才能回放。 */
+    /* .zslot 是 zcs_server 私有容器：注册到 libzms 的 demuxer 表后才能回放。 */
     zms_container_register_demuxer(&zms_container_zslot_ops);
-    /* 宿主私有 WebAPI 路由：/index/api/zstorage/* 由 zstorage 业务层处理。 */
+    /* 宿主私有 WebAPI 路由：/index/api/zcs_server/* 由 zcs_server 业务层处理。 */
     zcs_webapi_host_dispatch_install();
     zcs_hls_route_install();
 
@@ -289,7 +289,7 @@ static void server_runtime_shutdown(zms_server *s)
     zms_vod_thread_pool_fini();
     zms_buf_pool_fini();
     zms_egress_pacing_fini();
-    zs_db_close();
+    zcs_db_close();
     zn_log_close_file();
     zn_platform_fini();
 }
@@ -513,8 +513,8 @@ static zn_err_t server_start_services(zms_server *s)
         server_fill_ports(s, &ports);
         zms_webhook_server_started(cfg, &ports);
         zms_webhook_start_keepalive(cfg, &ports);
-        /* 云存储节点独立自注册与心跳（载荷/URL 由 zstorage 自己维护）。 */
-        zs_storage_hook_start(ports.http, ports.rtsp);
+        /* 云存储节点独立自注册与心跳（载荷/URL 由 zcs_server 自己维护）。 */
+        zcs_storage_hook_start(ports.http, ports.rtsp);
     }
 
     return ZN_OK;
@@ -562,8 +562,8 @@ static void server_stop_services(zms_server *s)
 {
     /* 关闭顺序与启动大致相反：先停录制任务（封口落库），再停 webhook/auth 等
      * 中间层，最后才停底层监听（RTSP/HTTP/RTMP）与事件系统。 */
-    zcs_zs_record_stop_all();
-    zs_storage_hook_stop();
+    zcs_record_stop_all();
+    zcs_storage_hook_stop();
     zms_webhook_fini();
     zms_auth_fini();
     zms_live_pull_proxy_destroy(s->proxy);
@@ -608,19 +608,19 @@ zms_server *zms_server_create_from_ini(const char *config_path, const char *log_
     /* 先取默认配置再覆盖 ini：保证 ini 里缺省的项都有合理默认值。
      * ini 解析失败是硬错误（用户显式给了路径却读不了，不能静默用默认）。
      *
-     * 配置边界：config_path 是 zstorage 自己的 config.ini（[zms]/[storage]/[db]/[callback]，旧名 [hook] 兼容）；
+     * 配置边界：config_path 是 zcs_server 自己的 config.ini（[zms]/[storage]/[db]/[callback]，旧名 [hook] 兼容）；
      * zms 的流媒体配置在独立的 zms_config.ini，路径由 [zms] dir/file 指定。 */
     zms_config_default(&s->cfg);
-    zs_settings_default(&s->zs_cfg);
+    zcs_settings_default(&s->zcs_cfg);
     if (config_path && config_path[0]) {
-        char zms_path[ZS_SETTINGS_PATH_MAX];
+        char zms_path[ZCS_SETTINGS_PATH_MAX];
 
-        if (zs_settings_load_ini(&s->zs_cfg, config_path) != 0) {
-            fprintf(stderr, "failed to load zstorage config: %s\r\n", config_path);
+        if (zcs_settings_load_ini(&s->zcs_cfg, config_path) != 0) {
+            fprintf(stderr, "failed to load zcs_server config: %s\r\n", config_path);
             free(s);
             return NULL;
         }
-        if (zs_settings_resolve_zms_path(&s->zs_cfg, config_path, zms_path, sizeof(zms_path)) != 0) {
+        if (zcs_settings_resolve_zms_path(&s->zcs_cfg, config_path, zms_path, sizeof(zms_path)) != 0) {
             fprintf(stderr, "invalid [zms] config path in %s\r\n", config_path);
             free(s);
             return NULL;
@@ -631,7 +631,7 @@ zms_server *zms_server_create_from_ini(const char *config_path, const char *log_
             return NULL;
         }
         /* 共享服务端事实从 zms 配置取一次（extern_ip / 端口 / api_secret）。 */
-        zs_settings_apply_zms(&s->zs_cfg, &s->cfg);
+        zcs_settings_apply_zms(&s->zcs_cfg, &s->cfg);
     }
 
     if (server_runtime_boot(s, log_override) != ZN_OK) {
@@ -654,7 +654,7 @@ zms_server *zms_server_create(const zms_config *cfg)
     } else {
         zms_config_default(&s->cfg);
     }
-    zs_settings_default(&s->zs_cfg);
+    zcs_settings_default(&s->zcs_cfg);
     if (server_runtime_boot(s, NULL) != ZN_OK) {
         free(s);
         return NULL;
@@ -720,7 +720,7 @@ zn_err_t zms_server_start(zms_server *s)
     (void)server_start_proxy(s);
     /* 监听已就绪：按 DB 中 want=1 的任务自动续录（不依赖 web 平台重发）。 */
     {
-        int resumed = zs_record_task_db_resume();
+        int resumed = zcs_record_task_db_resume();
 
         if (resumed > 0) {
             zn_info("[zs] 已自动恢复 %d 个录制任务", resumed);

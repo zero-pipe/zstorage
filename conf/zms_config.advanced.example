@@ -29,7 +29,7 @@ vod_work_threads=2
 listen_host=0.0.0.0
 # 1=按 vhost 区分多租户；0=全部归一为默认 vhost（单机用 0）
 enableVhost=0
-# zms 侧服务器标识（zms 自己的 webhook 上报用；与 zstorage 的 server_id 各是各的）
+# zms 侧服务器标识（zms 自己的 webhook 上报用；与 zcs_server 的 server_id 各是各的）
 media_server_id=1
 # 直播 GOP 缓存目标保留段数 / 时间窗(秒，0=关闭) / 每路字节上限(0=编译默认 8MB)
 gop_target_gops=3
@@ -95,11 +95,11 @@ max_sessions=0
 max_sessions_per_ip=0
 
 
-# ═══ [record] 点播/文件访问（录制由 zstorage 承担）════════════════════════════
+# ═══ [record] 点播/文件访问（录制由 zcs_server 承担）════════════════════════════
 [record]
 # 点播 app 名
 app=vod
-# 回放 app 名：zstorage 槽位回放 RTSP 走此 app
+# 回放 app 名：zcs_server 槽位回放 RTSP 走此 app
 playback_app=playback
 # 点播文件根目录（相对进程工作目录）
 root=./www/record

@@ -1,0 +1,2439 @@
+{
+  "info": {
+    "name": "zcs_server 对外接口",
+    "description": "云存储节点 zcs_server 控制面 API + 回放出流地址。导入后设置变量 baseUrl/secret 即可调用。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8180"
+    },
+    {
+      "key": "host",
+      "value": "127.0.0.1"
+    },
+    {
+      "key": "secret",
+      "value": "YOUR_SECRET"
+    },
+    {
+      "key": "channel",
+      "value": "ch01"
+    },
+    {
+      "key": "stream",
+      "value": "ch01_12"
+    },
+    {
+      "key": "slot",
+      "value": "12"
+    },
+    {
+      "key": "start",
+      "value": "1700000000000"
+    },
+    {
+      "key": "end",
+      "value": "1700000060000"
+    },
+    {
+      "key": "file_path",
+      "value": "./www/record/ch01/2026-11-29/120000.mp4"
+    }
+  ],
+  "item": [
+    {
+      "name": "快速开始 / 通用约定",
+      "item": [
+        {
+          "name": "鉴权与 baseUrl",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/system/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "system",
+                "health"
+              ],
+              "query": []
+            },
+            "description": "所有 /index/api/* 接口默认 baseUrl = http://<host>:<http_port>（默认 8180）。除 health 外都需要 secret 校验：配置 [api] secret 非空时需带 ?secret=<secret>；secret 为空时只接受本机连接。health 不要求 secret（便于探活）。所有接口均为 GET + Query 参数，返回统一 JSON：{\"code\":..,\"msg\":..,\"data\":..}。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/system/health",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "system",
+                    "health"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":{\"status\":\"ok\",\"version\":\"0.5.0\",\"uptimeSec\":1234,\"MediaSource\":3,\"totalReaderCount\":5,\"totalFrameRingPending\":0,\"maxFrameRingLag\":0,\"totalDroppedFrames\":0,\"rssBytes\":53687091,\"openFds\":42,\"bufPool\":{\"enabled\":true,\"hit\":100,\"miss\":5,\"oversize\":0,\"cached\":2,\"dropped\":0,\"hitRate\":95.24}}}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ZStorage · 录制任务",
+      "item": [
+        {
+          "name": "启动录制任务",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/zcs_server/record/start?channel=ch01&url=rtsp://zms:554/live/ch01&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "zcs_server",
+                "record",
+                "start"
+              ],
+              "query": [
+                {
+                  "key": "channel",
+                  "value": "ch01",
+                  "description": "通道键（录制任务唯一标识，也是默认拉流流名）",
+                  "disabled": false
+                },
+                {
+                  "key": "url",
+                  "value": "rtsp://zms:554/live/ch01",
+                  "description": "可选。拉流地址：rtsp:// / rtmp:// / http(s)://...flv / ...m3u8",
+                  "disabled": true
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "为通道创建录制任务：从 url 拉流并写入 PS 槽位。不给 url 时默认拉本机/媒体服务器的 rtsp://<[storage]pull_host>:<pull_port>/live/<channel>（适合 SDK 推到 zms 后从此拉流）。重复调用：url 未变则幂等返回成功；url 变化会重建拉流。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/zcs_server/record/start?channel=ch01&url=rtsp://zms:554/live/ch01&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "zcs_server",
+                    "record",
+                    "start"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":null}"
+            }
+          ]
+        },
+        {
+          "name": "停止录制任务",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/zcs_server/record/stop?channel=ch01&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "zcs_server",
+                "record",
+                "stop"
+              ],
+              "query": [
+                {
+                  "key": "channel",
+                  "value": "ch01",
+                  "description": "通道键",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "停止并移除通道录制任务；触发当前槽位封口。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/zcs_server/record/stop?channel=ch01&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "zcs_server",
+                    "record",
+                    "stop"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":null}"
+            }
+          ]
+        },
+        {
+          "name": "录制任务列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/zcs_server/record/list?secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "zcs_server",
+                "record",
+                "list"
+              ],
+              "query": [
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "列出当前所有录制任务及其状态。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/zcs_server/record/list?secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "zcs_server",
+                    "record",
+                    "list"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":{\"total\":1,\"items\":[{\"channel\":\"ch01\",\"url\":\"rtsp://127.0.0.1:554/live/ch01\",\"recording\":1,\"online\":1,\"startedMs\":1700000000000}]}}"
+            }
+          ]
+        },
+        {
+          "name": "查询录像片段",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/zcs_server/record/query?channel=ch01&start=1700000000000&end=1700000060000&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "zcs_server",
+                "record",
+                "query"
+              ],
+              "query": [
+                {
+                  "key": "channel",
+                  "value": "ch01",
+                  "description": "可选。仅查该通道；缺省查全部",
+                  "disabled": true
+                },
+                {
+                  "key": "start",
+                  "value": "1700000000000",
+                  "description": "起始 UTC 毫秒（缺省 0）",
+                  "disabled": true
+                },
+                {
+                  "key": "end",
+                  "value": "1700000060000",
+                  "description": "结束 UTC 毫秒（必填）",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "按时间范围查询命中的槽位片段（时间为 UTC 毫秒）。返回按时间有序的片段列表，每条含 slot（槽位号）、段内起止 start/end（UTC ms）、字节数 size。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/zcs_server/record/query?channel=ch01&start=1700000000000&end=1700000060000&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "zcs_server",
+                    "record",
+                    "query"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":{\"total\":2,\"segments\":[{\"channel\":\"ch01\",\"slot\":12,\"start\":1700000000000,\"end\":1700000060000,\"size\":314572800}]}}"
+            }
+          ]
+        },
+        {
+          "name": "删除录像槽位",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/zcs_server/record/delete?slots=12,13&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "zcs_server",
+                "record",
+                "delete"
+              ],
+              "query": [
+                {
+                  "key": "slots",
+                  "value": "12,13",
+                  "description": "槽位号 CSV，如 1,2,3",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "按槽位号删除录像（仅 SEALED 且未被钉住的槽位会真正删除）。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/zcs_server/record/delete?slots=12,13&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "zcs_server",
+                    "record",
+                    "delete"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":{\"deleted\":2,\"requested\":2}}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ZStorage · 节点与回放",
+      "item": [
+        {
+          "name": "节点状态",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/zcs_server/node/status?secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "zcs_server",
+                "node",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "云存储容量与任务概况，供平台调度/均衡。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/zcs_server/node/status?secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "zcs_server",
+                    "node",
+                    "status"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":{\"slots\":128,\"freeSlots\":96,\"usedGb\":8,\"capacityGb\":32,\"recordingTasks\":2}}"
+            }
+          ]
+        },
+        {
+          "name": "回放开始（兼容接口）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/zcs_server/playback/start?slot=12&channel=ch01&start=5000&app=playback&stream=ch01_12&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "zcs_server",
+                "playback",
+                "start"
+              ],
+              "query": [
+                {
+                  "key": "slot",
+                  "value": "12",
+                  "description": "槽位号",
+                  "disabled": false
+                },
+                {
+                  "key": "channel",
+                  "value": "ch01",
+                  "description": "可选。给定则 stream 缺省为 <channel>_<slot>",
+                  "disabled": true
+                },
+                {
+                  "key": "start",
+                  "value": "5000",
+                  "description": "段内相对毫秒（相对该槽位首关键帧）",
+                  "disabled": true
+                },
+                {
+                  "key": "app",
+                  "value": "playback",
+                  "description": "可选。回放 app，默认 playback",
+                  "disabled": true
+                },
+                {
+                  "key": "stream",
+                  "value": "ch01_12",
+                  "description": "可选。流名；缺省按 channel_slot 或 ps_<slot> 生成",
+                  "disabled": true
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "兼容保留。定位槽位并登记起始偏移；实际回放请直接用 RTSP/HTTP-FLV 地址。回放为纯 RTSP/FLV，本接口不再负责打开运行中的流。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/zcs_server/playback/start?slot=12&channel=ch01&start=5000&app=playback&stream=ch01_12&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "zcs_server",
+                    "playback",
+                    "start"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":{\"app\":\"playback\",\"stream\":\"ch01_12\",\"slot\":12,\"start\":5000,\"duration\":60000}}"
+            }
+          ]
+        },
+        {
+          "name": "回放停止（兼容接口）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/zcs_server/playback/stop?app=playback&stream=ch01_12&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "zcs_server",
+                "playback",
+                "stop"
+              ],
+              "query": [
+                {
+                  "key": "app",
+                  "value": "playback",
+                  "description": "可选。回放 app，默认 playback",
+                  "disabled": true
+                },
+                {
+                  "key": "stream",
+                  "value": "ch01_12",
+                  "description": "流名",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "兼容保留。请求停止回放源；若仍有读者/lane 在使用则延后到空闲回收。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/zcs_server/playback/stop?app=playback&stream=ch01_12&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "zcs_server",
+                    "playback",
+                    "stop"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":null}"
+            }
+          ]
+        },
+        {
+          "name": "录像文件下载",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/record/download?file_path=./www/record/ch01/2026-11-29/120000.mp4&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "record",
+                "download"
+              ],
+              "query": [
+                {
+                  "key": "file_path",
+                  "value": "./www/record/ch01/2026-11-29/120000.mp4",
+                  "description": "文件路径（须在录制根目录下）",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（若配置）",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "下载录制生成的 MP4 文件（仅允许 www/record 或 www 根目录内）。该接口直接返回文件字节流（Content-Disposition: attachment），不是 JSON。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/record/download?file_path=./www/record/ch01/2026-11-29/120000.mp4&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "record",
+                    "download"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "<二进制文件流，Content-Type 依文件而定，Content-Disposition: attachment>"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "媒体出流（非 REST，供播放客户端）",
+      "item": [
+        {
+          "name": "RTSP 录像回放",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "rtsp://{{host}}:8654/playback/{{stream}}?start={{start}}",
+              "protocol": "rtsp",
+              "host": [
+                "{{host}}:8654"
+              ],
+              "path": [
+                "playback",
+                "{{stream}}"
+              ]
+            },
+            "description": "录像回放主通道（纯 RTSP，已稳定）。stream 末尾数字=槽位号（如 ch01_12）。start 为段内相对毫秒；倍速用 RTSP PLAY 的 Scale 头（0<Scale<=16，负值不支持）；拖动用同会话 Range: npt= 或带新 start 重连。"
+          },
+          "response": []
+        },
+        {
+          "name": "HTTP-FLV 录像回放",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://{{host}}:8180/playback/{{stream}}.flv?start={{start}}&end={{end}}",
+              "protocol": "http",
+              "host": [
+                "{{host}}:8180"
+              ],
+              "path": [
+                "playback",
+                "{{stream}}.flv"
+              ]
+            },
+            "description": "网页/App 回放（HTTP-FLV）。start/end 为段内相对毫秒；到 end 后发送剩余并关闭连接。适合“查某时刻 T，播 T-10s ~ T+10s”的片段回放。"
+          },
+          "response": []
+        },
+        {
+          "name": "WS-FLV 录像回放",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "ws://{{host}}:8180/playback/{{stream}}.flv?start={{start}}&end={{end}}",
+              "protocol": "ws",
+              "host": [
+                "{{host}}:8180"
+              ],
+              "path": [
+                "playback",
+                "{{stream}}.flv"
+              ]
+            },
+            "description": "与 HTTP-FLV 同一份 FLV 字节流，升级为 WebSocket 后以二进制帧推送。请求需带 Upgrade: websocket 与 Sec-WebSocket-Key；flv.js 可直接用 ws:// 地址。"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "媒体源（ZLM 兼容）",
+      "item": [
+        {
+          "name": "媒体列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/media/list?schema=rtsp&vhost=__defaultVhost__&app=live&stream=ch01&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "media",
+                "list"
+              ],
+              "query": [
+                {
+                  "key": "schema",
+                  "value": "rtsp",
+                  "description": "可选 rtsp/rtmp 等",
+                  "disabled": true
+                },
+                {
+                  "key": "vhost",
+                  "value": "__defaultVhost__",
+                  "description": "可选 vhost",
+                  "disabled": true
+                },
+                {
+                  "key": "app",
+                  "value": "live",
+                  "description": "可选 app",
+                  "disabled": true
+                },
+                {
+                  "key": "stream",
+                  "value": "ch01",
+                  "description": "可选流名",
+                  "disabled": true
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "列出当前媒体源（可按 schema/vhost/app/stream 过滤）。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/media/list?schema=rtsp&vhost=__defaultVhost__&app=live&stream=ch01&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "media",
+                    "list"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":[ ... 媒体源对象（ZLM 兼容字段） ... ]}"
+            }
+          ]
+        },
+        {
+          "name": "媒体详情",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/media/info?schema=rtsp&vhost=__defaultVhost__&app=live&stream=ch01&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "media",
+                "info"
+              ],
+              "query": [
+                {
+                  "key": "schema",
+                  "value": "rtsp",
+                  "description": "协议",
+                  "disabled": false
+                },
+                {
+                  "key": "vhost",
+                  "value": "__defaultVhost__",
+                  "description": "vhost",
+                  "disabled": true
+                },
+                {
+                  "key": "app",
+                  "value": "live",
+                  "description": "app",
+                  "disabled": false
+                },
+                {
+                  "key": "stream",
+                  "value": "ch01",
+                  "description": "流名",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "查询单个媒体源详情；不存在返回 -500。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/media/info?schema=rtsp&vhost=__defaultVhost__&app=live&stream=ch01&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "media",
+                    "info"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":{ ... 媒体源详情 ... }}"
+            }
+          ]
+        },
+        {
+          "name": "流是否在线",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/media/online?schema=rtsp&vhost=__defaultVhost__&app=live&stream=ch01&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "media",
+                "online"
+              ],
+              "query": [
+                {
+                  "key": "schema",
+                  "value": "rtsp",
+                  "description": "协议",
+                  "disabled": false
+                },
+                {
+                  "key": "vhost",
+                  "value": "__defaultVhost__",
+                  "description": "vhost",
+                  "disabled": true
+                },
+                {
+                  "key": "app",
+                  "value": "live",
+                  "description": "app",
+                  "disabled": false
+                },
+                {
+                  "key": "stream",
+                  "value": "ch01",
+                  "description": "流名",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "判断指定媒体源是否在线。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/media/online?schema=rtsp&vhost=__defaultVhost__&app=live&stream=ch01&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "media",
+                    "online"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"online\":true}"
+            }
+          ]
+        },
+        {
+          "name": "关闭流",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/media/close?schema=rtsp&vhost=__defaultVhost__&app=live&stream=ch01&force=0&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "media",
+                "close"
+              ],
+              "query": [
+                {
+                  "key": "schema",
+                  "value": "rtsp",
+                  "description": "可选，默认 rtmp",
+                  "disabled": true
+                },
+                {
+                  "key": "vhost",
+                  "value": "__defaultVhost__",
+                  "description": "vhost",
+                  "disabled": true
+                },
+                {
+                  "key": "app",
+                  "value": "live",
+                  "description": "app",
+                  "disabled": false
+                },
+                {
+                  "key": "stream",
+                  "value": "ch01",
+                  "description": "流名",
+                  "disabled": false
+                },
+                {
+                  "key": "force",
+                  "value": "0",
+                  "description": "1=强制关闭",
+                  "disabled": true
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "关闭指定媒体源；force=1 强制。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/media/close?schema=rtsp&vhost=__defaultVhost__&app=live&stream=ch01&force=0&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "media",
+                    "close"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":{\"result\":0}}"
+            }
+          ]
+        },
+        {
+          "name": "关闭全部流",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/media/close_all?secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "media",
+                "close_all"
+              ],
+              "query": [
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "关闭全部媒体源。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/media/close_all?secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "media",
+                    "close_all"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"count_hit\":3,\"count_closed\":3}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "拉流代理（ZLM 兼容）",
+      "item": [
+        {
+          "name": "添加拉流代理",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/proxy/add?url=rtsp://camera/stream&app=live&stream=auto&vhost=__defaultVhost__&proxy_prefix={{proxy_prefix}}&rtp_transport=tcp&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "proxy",
+                "add"
+              ],
+              "query": [
+                {
+                  "key": "url",
+                  "value": "rtsp://camera/stream",
+                  "description": "拉流地址",
+                  "disabled": false
+                },
+                {
+                  "key": "app",
+                  "value": "live",
+                  "description": "本地 app，默认 live",
+                  "disabled": true
+                },
+                {
+                  "key": "stream",
+                  "value": "auto",
+                  "description": "本地流名；auto 时按 URL 推导",
+                  "disabled": true
+                },
+                {
+                  "key": "vhost",
+                  "value": "__defaultVhost__",
+                  "description": "vhost",
+                  "disabled": true
+                },
+                {
+                  "key": "proxy_prefix",
+                  "value": "{{proxy_prefix}}",
+                  "description": "可选，流名前缀",
+                  "disabled": true
+                },
+                {
+                  "key": "rtp_transport",
+                  "value": "tcp",
+                  "description": "可选，RTSP 传输 TCP/UDP",
+                  "disabled": true
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "把远端 RTSP/RTMP/HTTP-FLV/HLS 拉进本地媒体源。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/proxy/add?url=rtsp://camera/stream&app=live&stream=auto&vhost=__defaultVhost__&proxy_prefix={{proxy_prefix}}&rtp_transport=tcp&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "proxy",
+                    "add"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":{\"key\":\"__defaultVhost__/live/ch01\",\"app\":\"live\",\"stream\":\"ch01\"}}"
+            }
+          ]
+        },
+        {
+          "name": "删除拉流代理",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/proxy/del?key=__defaultVhost__/live/ch01&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "proxy",
+                "del"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "__defaultVhost__/live/ch01",
+                  "description": "代理 key（vhost/app/stream）",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "按 key 删除拉流代理。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/proxy/del?key=__defaultVhost__/live/ch01&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "proxy",
+                    "del"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":{\"flag\":true}}"
+            }
+          ]
+        },
+        {
+          "name": "拉流代理列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/proxy/list?secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "proxy",
+                "list"
+              ],
+              "query": [
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "列出全部拉流代理 key。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/proxy/list?secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "proxy",
+                    "list"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":[\"__defaultVhost__/live/ch01\"]}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "GB28181 RTP（ZLM 兼容）",
+      "item": [
+        {
+          "name": "打开 RTP 收流端口",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/rtp/open?app=live&stream=34020000001320000001&vhost=__defaultVhost__&port=0&pt=96&ssrc={{ssrc}}&tcp_mode=0&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "rtp",
+                "open"
+              ],
+              "query": [
+                {
+                  "key": "app",
+                  "value": "live",
+                  "description": "app，默认 live",
+                  "disabled": true
+                },
+                {
+                  "key": "stream",
+                  "value": "34020000001320000001",
+                  "description": "流名（或 stream_id）",
+                  "disabled": false
+                },
+                {
+                  "key": "vhost",
+                  "value": "__defaultVhost__",
+                  "description": "vhost",
+                  "disabled": true
+                },
+                {
+                  "key": "port",
+                  "value": "0",
+                  "description": "本地端口，0=自动",
+                  "disabled": true
+                },
+                {
+                  "key": "pt",
+                  "value": "96",
+                  "description": "payload type，默认 PS=96",
+                  "disabled": true
+                },
+                {
+                  "key": "ssrc",
+                  "value": "{{ssrc}}",
+                  "description": "ssrc（可选）",
+                  "disabled": true
+                },
+                {
+                  "key": "tcp_mode",
+                  "value": "0",
+                  "description": "0=UDP 1=TCP（可选）",
+                  "disabled": true
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "为 GB28181 PS/RTP 收流打开本地端口（port=0 由系统分配）。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/rtp/open?app=live&stream=34020000001320000001&vhost=__defaultVhost__&port=0&pt=96&ssrc={{ssrc}}&tcp_mode=0&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "rtp",
+                    "open"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":{\"key\":\"__defaultVhost__/live/3402...\",\"app\":\"live\",\"stream\":\"34020000001320000001\",\"port\":30000,\"pt\":96}}"
+            }
+          ]
+        },
+        {
+          "name": "RTP 连接（主动推/转）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/rtp/connect?app=live&stream=ch01&dst_url=192.168.1.10&dst_port=30000&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "rtp",
+                "connect"
+              ],
+              "query": [
+                {
+                  "key": "app",
+                  "value": "live",
+                  "description": "app，默认 live",
+                  "disabled": true
+                },
+                {
+                  "key": "stream",
+                  "value": "ch01",
+                  "description": "流名",
+                  "disabled": false
+                },
+                {
+                  "key": "dst_url",
+                  "value": "192.168.1.10",
+                  "description": "目标地址",
+                  "disabled": false
+                },
+                {
+                  "key": "dst_port",
+                  "value": "30000",
+                  "description": "目标端口",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "把指定流以 RTP 发往目标地址。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/rtp/connect?app=live&stream=ch01&dst_url=192.168.1.10&dst_port=30000&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "rtp",
+                    "connect"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\"}"
+            }
+          ]
+        },
+        {
+          "name": "关闭 RTP",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/rtp/close?key=__defaultVhost__/live/3402...&app=live&stream=34020000001320000001&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "rtp",
+                "close"
+              ],
+              "query": [
+                {
+                  "key": "key",
+                  "value": "__defaultVhost__/live/3402...",
+                  "description": "端口 key（可选）",
+                  "disabled": true
+                },
+                {
+                  "key": "app",
+                  "value": "live",
+                  "description": "app（可选）",
+                  "disabled": true
+                },
+                {
+                  "key": "stream",
+                  "value": "34020000001320000001",
+                  "description": "流名（可选）",
+                  "disabled": true
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "按 key 或 app+stream 关闭 RTP 收流端口。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/rtp/close?key=__defaultVhost__/live/3402...&app=live&stream=34020000001320000001&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "rtp",
+                    "close"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":{\"flag\":true}}"
+            }
+          ]
+        },
+        {
+          "name": "RTP 列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/rtp/list?secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "rtp",
+                "list"
+              ],
+              "query": [
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "列出当前 RTP 收流端口。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/rtp/list?secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "rtp",
+                    "list"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":[ ... ]}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "MP4 录像 / 点播（ZLM 兼容）",
+      "item": [
+        {
+          "name": "加载 MP4 点播",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/record/load?stream=movie&file_path=./www/record/movie.mp4&app=mp4_record&vhost=__defaultVhost__&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "record",
+                "load"
+              ],
+              "query": [
+                {
+                  "key": "stream",
+                  "value": "movie",
+                  "description": "点播流名",
+                  "disabled": false
+                },
+                {
+                  "key": "file_path",
+                  "value": "./www/record/movie.mp4",
+                  "description": "MP4 路径（须在录制根目录/wwww 下）",
+                  "disabled": false
+                },
+                {
+                  "key": "app",
+                  "value": "mp4_record",
+                  "description": "app，默认 mp4_record",
+                  "disabled": true
+                },
+                {
+                  "key": "vhost",
+                  "value": "__defaultVhost__",
+                  "description": "vhost",
+                  "disabled": true
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "把磁盘 MP4 注册为点播源，供 RTSP/FLV 播放。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/record/load?stream=movie&file_path=./www/record/movie.mp4&app=mp4_record&vhost=__defaultVhost__&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "record",
+                    "load"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":null}"
+            }
+          ]
+        },
+        {
+          "name": "点播 seek",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/record/seek?schema=rtsp&stream=movie&stamp=12000&app=mp4_record&vhost=__defaultVhost__&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "record",
+                "seek"
+              ],
+              "query": [
+                {
+                  "key": "schema",
+                  "value": "rtsp",
+                  "description": "可选，默认 rtmp",
+                  "disabled": true
+                },
+                {
+                  "key": "stream",
+                  "value": "movie",
+                  "description": "点播流名",
+                  "disabled": false
+                },
+                {
+                  "key": "stamp",
+                  "value": "12000",
+                  "description": "目标毫秒",
+                  "disabled": false
+                },
+                {
+                  "key": "app",
+                  "value": "mp4_record",
+                  "description": "app，默认 mp4_record",
+                  "disabled": true
+                },
+                {
+                  "key": "vhost",
+                  "value": "__defaultVhost__",
+                  "description": "vhost",
+                  "disabled": true
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "对已打开的点播源 seek 到指定毫秒，返回实际落点。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/record/seek?schema=rtsp&stream=movie&stamp=12000&app=mp4_record&vhost=__defaultVhost__&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "record",
+                    "seek"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":12000}"
+            }
+          ]
+        },
+        {
+          "name": "点播倍速（兼容）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/record/speed?speed=2.0&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "record",
+                "speed"
+              ],
+              "query": [
+                {
+                  "key": "speed",
+                  "value": "2.0",
+                  "description": "倍速（占位）",
+                  "disabled": true
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "兼容占位：当前直接返回成功、不改变倍速（倍速请用 RTSP PLAY 的 Scale 头）。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/record/speed?speed=2.0&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "record",
+                    "speed"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":null}"
+            }
+          ]
+        },
+        {
+          "name": "删除录制文件",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/record/delete?file_path=./www/record/x.mp4&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "record",
+                "delete"
+              ],
+              "query": [
+                {
+                  "key": "file_path",
+                  "value": "./www/record/x.mp4",
+                  "description": "文件路径",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "删除录制根目录内的文件。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/record/delete?file_path=./www/record/x.mp4&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "record",
+                    "delete"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":null}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "系统（ZLM 兼容）",
+      "item": [
+        {
+          "name": "版本",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/system/version?secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "system",
+                "version"
+              ],
+              "query": [
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "返回服务版本。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/system/version?secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "system",
+                    "version"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":{\"version\":\"0.5.0\"}}"
+            }
+          ]
+        },
+        {
+          "name": "接口列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/system/api_list?secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "system",
+                "api_list"
+              ],
+              "query": [
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "返回本服务支持的接口路径列表。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/system/api_list?secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "system",
+                    "api_list"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":[\"/index/api/system/version\", \"...\"]}"
+            }
+          ]
+        },
+        {
+          "name": "服务配置",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/system/config?secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "system",
+                "config"
+              ],
+              "query": [
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "返回精简配置项。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/system/config?secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "system",
+                    "config"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":[[\"general.mediaServerId\",\"zcs\"],[\"protocol.enable_rtsp\",\"1\"]]}"
+            }
+          ]
+        },
+        {
+          "name": "统计信息",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/system/statistic?secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "system",
+                "statistic"
+              ],
+              "query": [
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "媒体源/读者/带宽等统计。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/system/statistic?secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "system",
+                    "statistic"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":{\"uptimeSec\":1234,\"MediaSource\":3,\"totalReaderCount\":5,\"totalBytes\":1048576,\"bytesSpeed\":2048}}"
+            }
+          ]
+        },
+        {
+          "name": "缓冲池统计",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/system/bufpool?secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "system",
+                "bufpool"
+              ],
+              "query": [
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（[api] secret，未配置则可省略）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "全局缓冲区池命中统计。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/system/bufpool?secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "system",
+                    "bufpool"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"data\":{\"enabled\":true,\"mode\":1,\"hit\":100,\"miss\":5,\"oversize\":0,\"cached\":2,\"dropped\":0,\"hitRate\":95.24}}"
+            }
+          ]
+        },
+        {
+          "name": "同步接入 token 白名单",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/index/api/auth/tokens?tokens=t1,t2,t3&secret={{secret}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "index",
+                "api",
+                "auth",
+                "tokens"
+              ],
+              "query": [
+                {
+                  "key": "tokens",
+                  "value": "t1,t2,t3",
+                  "description": "token CSV",
+                  "disabled": false
+                },
+                {
+                  "key": "secret",
+                  "value": "{{secret}}",
+                  "description": "WebAPI 密钥（若配置）",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "平台把启用中的 token 以 CSV 推送到本端点，用于本地推/拉流验签。"
+          },
+          "response": [
+            {
+              "name": "成功示例",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/index/api/auth/tokens?tokens=t1,t2,t3&secret={{secret}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "index",
+                    "api",
+                    "auth",
+                    "tokens"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"code\":0,\"msg\":\"success\",\"data\":null}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
