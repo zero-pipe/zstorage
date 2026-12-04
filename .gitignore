@@ -48,6 +48,7 @@ Testing/
 # 测试输出目录
 /test_zstorage_slot/
 /test_zstorage_pool/
+/test_zs_settings/
 
 # Runtime logs
 zcs.log
@@ -64,6 +65,7 @@ conf/config.*.local.ini
 
 # 运行配置含 [api] secret 等本地口令，只入库模板
 conf/config.ini
+conf/zms_config.ini
 
 # Runtime media root (record/VOD/HLS cache; create locally per conf/config.ini)
 www/

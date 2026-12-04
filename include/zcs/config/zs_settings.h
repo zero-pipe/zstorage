@@ -1,14 +1,20 @@
 /**
  * @file zs_settings.h
- * @brief zstorage 本地配置（独立解析 INI，不依赖 zms 的 [storage] 结构）。
+ * @brief zstorage 业务配置（配置文件与 zmedia-server 分离）。
  *
- * 业务参数与回调地址都属于 zstorage，放在本仓库维护；libzms 只保留通用流媒体
- * 配置。启动时由组合根加载一次，再分发给存储池/录制器/webhook。
+ * 配置文件边界（2026-12 起）：
+ *   - zms 的流媒体/协议/会话配置在独立的 zms_config.ini（由 zmedia-server 解析）；
+ *   - zstorage 只解析自己的 config.ini：`[zms]`（zms 配置定位）、`[storage]`、
+ *     `[db]`、`[hook]`（云存储业务回调）；
+ *   - 共享的“服务端事实”（extern_ip / 端口 / WebAPI secret）不在本 INI 配置，
+ *     由组合根从 zms 配置取一次，经 zs_settings_apply_zms() 填入。
  */
 #ifndef ZCS_CONFIG_ZS_SETTINGS_H
 #define ZCS_CONFIG_ZS_SETTINGS_H
 
 #include <stdint.h>
+
+#include "zms/ops/config/config.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,20 +40,26 @@ typedef struct zs_settings {
     int pull_port;
     /** 1=ps 2=mp4 3=fmp4 */
     int default_format;
+    /** [storage] server_id：本存储节点唯一标识（与 zms 的 media_server_id 各是各的）。 */
+    char storage_server_id[64];
 
     /* [db] */
     char db_path[ZS_SETTINGS_PATH_MAX];
     int auto_resume;
 
+    /* [zms] zmedia-server 配置文件定位（dir 相对 config.ini 所在目录；file 可为绝对路径）。 */
+    char zms_dir[ZS_SETTINGS_PATH_MAX];
+    char zms_file[ZS_SETTINGS_PATH_MAX];
+
     /* [hook] 云存储业务回调（由 zstorage 自己投递） */
     int hook_enable;
     int keepalive_interval_sec;
-    char media_server_id[64];
     char on_storage_started[ZS_SETTINGS_PATH_MAX];
     char on_storage_keepalive[ZS_SETTINGS_PATH_MAX];
     char on_record_object[ZS_SETTINGS_PATH_MAX];
 
-    /* 节点自注册需要上报的通用信息（从同一份 INI 读取） */
+    /* 以下由 zms_config 填充（单一来源，不从本 INI 解析）：
+     * 节点自注册上报的服务端事实（IP / 端口 / WebAPI secret）。 */
     char extern_ip[64];
     unsigned http_port;
     unsigned rtsp_port;
@@ -56,8 +68,18 @@ typedef struct zs_settings {
 
 void zs_settings_default(zs_settings *s);
 
-/** 加载 INI（缺省键保留默认值）；文件打不开返回 -1。 */
+/** 加载 zstorage 自身 INI（[zms]/[storage]/[db]/[hook]）；文件打不开返回 -1。 */
 int zs_settings_load_ini(zs_settings *s, const char *path);
+
+/**
+ * 解析 zms 配置文件路径：取 `[zms] dir/file`；dir 缺省时用 config_path 所在目录，
+ * file 为绝对路径则直接用。成功返回 0，写入 out。
+ */
+int zs_settings_resolve_zms_path(const zs_settings *s, const char *config_path, char *out,
+                                 size_t cap);
+
+/** 用 zms 配置填充共享服务端事实（extern_ip / http+rtsp 端口 / api_secret）。 */
+void zs_settings_apply_zms(zs_settings *s, const zms_config *zms);
 
 #ifdef __cplusplus
 }

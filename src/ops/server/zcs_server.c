@@ -606,16 +606,32 @@ zms_server *zms_server_create_from_ini(const char *config_path, const char *log_
     }
 
     /* 先取默认配置再覆盖 ini：保证 ini 里缺省的项都有合理默认值。
-     * ini 解析失败是硬错误（用户显式给了路径却读不了，不能静默用默认）。 */
+     * ini 解析失败是硬错误（用户显式给了路径却读不了，不能静默用默认）。
+     *
+     * 配置边界：config_path 是 zstorage 自己的 config.ini（[zms]/[storage]/[db]/[hook]）；
+     * zms 的流媒体配置在独立的 zms_config.ini，路径由 [zms] dir/file 指定。 */
     zms_config_default(&s->cfg);
     zs_settings_default(&s->zs_cfg);
     if (config_path && config_path[0]) {
-        if (zms_config_load_ini(&s->cfg, config_path) != ZN_OK) {
-            fprintf(stderr, "failed to load config: %s\r\n", config_path);
+        char zms_path[ZS_SETTINGS_PATH_MAX];
+
+        if (zs_settings_load_ini(&s->zs_cfg, config_path) != 0) {
+            fprintf(stderr, "failed to load zstorage config: %s\r\n", config_path);
             free(s);
             return NULL;
         }
-        (void)zs_settings_load_ini(&s->zs_cfg, config_path);
+        if (zs_settings_resolve_zms_path(&s->zs_cfg, config_path, zms_path, sizeof(zms_path)) != 0) {
+            fprintf(stderr, "invalid [zms] config path in %s\r\n", config_path);
+            free(s);
+            return NULL;
+        }
+        if (zms_config_load_ini(&s->cfg, zms_path) != ZN_OK) {
+            fprintf(stderr, "failed to load zms config: %s\r\n", zms_path);
+            free(s);
+            return NULL;
+        }
+        /* 共享服务端事实从 zms 配置取一次（extern_ip / 端口 / api_secret）。 */
+        zs_settings_apply_zms(&s->zs_cfg, &s->cfg);
     }
 
     if (server_runtime_boot(s, log_override) != ZN_OK) {

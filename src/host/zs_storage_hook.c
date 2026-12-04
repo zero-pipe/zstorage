@@ -67,7 +67,7 @@ static int append_common(char *body, size_t cap, size_t *off)
     char id[128];
     uint64_t idx = next_hook_index();
 
-    json_escape(g_cfg.media_server_id, id, sizeof(id));
+    json_escape(g_cfg.storage_server_id, id, sizeof(id));
     return zs_json_append(body, cap, off, "\"mediaServerId\":\"%s\",\"hook_index\":%llu", id,
                           (unsigned long long)idx);
 }

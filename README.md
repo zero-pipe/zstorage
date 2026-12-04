@@ -24,11 +24,12 @@ cmake --build build --config Release
 ./build/examples/zcs --config conf/config.ini
 ```
 
-配置见 `conf/config.ini.example`。核心段：
+配置分两份，边界与 zmedia-server 分离：
 
-- `[storage]`：槽位目录、容量、保留天数、槽位大小、拉流兜底地址。
-- `[rtsp]`：RTSP 服务端口（回放出口）。
-- `[hook]`：平台回调地址（节点注册、心跳、封口上报）。
+- `conf/config.ini`（zstorage 业务）：`[zms]`（zms 配置定位）、`[storage]`（槽位/容量/保留/拉流兜底）、`[db]`（本地 SQLite）、`[hook]`（存储侧回调：节点注册/心跳/封口）。
+- `conf/zms_config.ini`（zmedia-server）：流媒体/协议/端口/鉴权/媒体侧 webhook 等；服务端事实（externIP、端口、`[api] secret`、media_server_id）以它为准，zstorage 启动后自动读取，不再在 config.ini 重复配置。
+
+两份模板：`conf/config.ini.example` / `conf/zms_config.ini.example`；`cp` 后最小化修改 `externIP` 即可。启动仍只传 `--config conf/config.ini`（内部据 `[zms]` 定位 zms_config.ini）。
 
 ## HTTP API
 

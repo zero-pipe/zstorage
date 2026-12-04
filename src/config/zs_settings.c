@@ -92,18 +92,23 @@ static void apply_kv(zs_settings *s, const char *section, const char *key, const
             s->pull_port = atoi(val);
         else if (key_is(key, "default_format", "defaultFormat"))
             s->default_format = parse_format(val);
+        else if (key_is(key, "server_id", "storage_server_id"))
+            set_str(s->storage_server_id, sizeof(s->storage_server_id), val);
     } else if (strcmp(section, "db") == 0) {
         if (key_is(key, "path", "db_path"))
             set_str(s->db_path, sizeof(s->db_path), val);
         else if (key_is(key, "auto_resume", "autoResume"))
             s->auto_resume = parse_bool(val);
+    } else if (strcmp(section, "zms") == 0) {
+        if (key_is(key, "dir", "zms_dir"))
+            set_str(s->zms_dir, sizeof(s->zms_dir), val);
+        else if (key_is(key, "file", "name", "zms_file"))
+            set_str(s->zms_file, sizeof(s->zms_file), val);
     } else if (strcmp(section, "hook") == 0) {
         if (strcmp(key, "enable") == 0)
             s->hook_enable = parse_bool(val);
         else if (key_is(key, "keepalive_interval_sec", "keepaliveIntervalSec"))
             s->keepalive_interval_sec = atoi(val);
-        else if (key_is(key, "media_server_id", "mediaServerId"))
-            set_str(s->media_server_id, sizeof(s->media_server_id), val);
         else if (strcmp(key, "on_storage_started") == 0)
             set_str(s->on_storage_started, sizeof(s->on_storage_started), val);
         else if (strcmp(key, "on_storage_keepalive") == 0)
@@ -111,24 +116,6 @@ static void apply_kv(zs_settings *s, const char *section, const char *key, const
         else if (strcmp(key, "on_record_object") == 0 ||
                  strcmp(key, "on_record_ps") == 0) /* 兼容旧键，统一新名字 */
             set_str(s->on_record_object, sizeof(s->on_record_object), val);
-    } else if (strcmp(section, "general") == 0) {
-        if (key_is(key, "extern_ip", "externIP"))
-            set_str(s->extern_ip, sizeof(s->extern_ip), val);
-        /* media_server_id 与 libzms 一致：习惯放 [general]，也兼容 [hook]。 */
-        else if (key_is(key, "media_server_id", "mediaServerId"))
-            set_str(s->media_server_id, sizeof(s->media_server_id), val);
-    } else if (strcmp(section, "http") == 0) {
-        if (strcmp(key, "port") == 0)
-            s->http_port = (unsigned)strtoul(val, NULL, 10);
-        else if (strcmp(key, "secret") == 0) /* 兼容旧位置 */
-            set_str(s->api_secret, sizeof(s->api_secret), val);
-    } else if (strcmp(section, "api") == 0) {
-        /* 与 libzms 一致：WebAPI 密钥真正的段是 [api] secret。 */
-        if (strcmp(key, "secret") == 0)
-            set_str(s->api_secret, sizeof(s->api_secret), val);
-    } else if (strcmp(section, "rtsp") == 0) {
-        if (strcmp(key, "port") == 0)
-            s->rtsp_port = (unsigned)strtoul(val, NULL, 10);
     }
 }
 
@@ -155,8 +142,11 @@ void zs_settings_default(zs_settings *s)
     s->auto_resume = 1;
     s->keepalive_interval_sec = 30;
     /* 存储节点标识：留空会导致平台无法 upsert（IngestStorageNode 拒空 id）。 */
-    set_str(s->media_server_id, sizeof(s->media_server_id), "zstorage");
-    set_str(s->extern_ip, sizeof(s->extern_ip), "127.0.0.1");
+    set_str(s->storage_server_id, sizeof(s->storage_server_id), "zstorage");
+    /* zms 配置文件默认：与 config.ini 同目录的 zms_config.ini。 */
+    s->zms_dir[0] = '\0';
+    set_str(s->zms_file, sizeof(s->zms_file), "zms_config.ini");
+    /* extern_ip / 端口 / api_secret 由 zms 配置填充，此处留空。 */
 }
 
 int zs_settings_load_ini(zs_settings *s, const char *path)
@@ -199,4 +189,60 @@ int zs_settings_load_ini(zs_settings *s, const char *path)
     }
     fclose(fp);
     return 0;
+}
+
+int zs_settings_resolve_zms_path(const zs_settings *s, const char *config_path, char *out,
+                                 size_t cap)
+{
+    char dir[ZS_SETTINGS_PATH_MAX];
+    const char *file;
+    size_t dl;
+
+    if (!s || !out || cap == 0)
+        return -1;
+    file = s->zms_file[0] ? s->zms_file : "zms_config.ini";
+    /* 绝对路径直接使用（Unix /... 或 Windows C:\... / C:/...）。 */
+    if (file[0] == '/' || file[0] == '\\' || (file[0] && file[1] == ':')) {
+        snprintf(out, cap, "%s", file);
+        return out[0] ? 0 : -1;
+    }
+    if (s->zms_dir[0]) {
+        snprintf(dir, sizeof(dir), "%s", s->zms_dir);
+    } else if (config_path && config_path[0]) {
+        /* 默认取 config.ini 所在目录。 */
+        const char *fwd = strrchr(config_path, '/');
+        const char *bwd = strrchr(config_path, '\\');
+        const char *sep = (fwd > bwd) ? fwd : bwd;
+
+        if (sep) {
+            size_t n = (size_t)(sep - config_path);
+
+            if (n >= sizeof(dir))
+                n = sizeof(dir) - 1;
+            memcpy(dir, config_path, n);
+            dir[n] = '\0';
+        } else {
+            dir[0] = '.';
+            dir[1] = '\0';
+        }
+    } else {
+        dir[0] = '.';
+        dir[1] = '\0';
+    }
+    dl = strlen(dir);
+    if (dl > 0 && (dir[dl - 1] == '/' || dir[dl - 1] == '\\'))
+        snprintf(out, cap, "%s%s", dir, file);
+    else
+        snprintf(out, cap, "%s/%s", dir, file);
+    return out[0] ? 0 : -1;
+}
+
+void zs_settings_apply_zms(zs_settings *s, const zms_config *zms)
+{
+    if (!s || !zms)
+        return;
+    set_str(s->extern_ip, sizeof(s->extern_ip), zms->general.extern_ip);
+    s->http_port = zms->http.port;
+    s->rtsp_port = zms->rtsp.port;
+    set_str(s->api_secret, sizeof(s->api_secret), zms->http.api_secret);
 }
