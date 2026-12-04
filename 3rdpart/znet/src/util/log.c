@@ -1,7 +1,9 @@
 #include "zn/util/log.h"
 #include "zn/platform.h"
+#include "zn/util/timer.h"
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 /* ── 状态 ── */
 static zn_log_level_t s_level      = ZN_LOG_INFO;
@@ -124,15 +126,28 @@ void zn_log_writev(zn_log_level_t level, const char *file, int line, const char 
     else
         base = file ? file : "?";
 
-    char prefix[128];
+    char prefix[192];
     char msg[4096];
     int  plen;
 
-    plen = snprintf(prefix, sizeof(prefix), "[%s][%llu][%s:%d] ",
-        level_name(level),
-        (unsigned long long)zn_monotonic_ms(),
-        base,
-        line);
+    /* 墙钟时间戳（本地时区，含毫秒）：便于跨重启/跨机直接对照事件时刻。
+     * 仍保留单调毫秒，用于算相邻日志的时间差（不受系统校时影响）。 */
+    {
+        uint64_t wms = zn_wall_ms();
+        time_t   secs = (time_t)(wms / 1000u);
+        unsigned msec = (unsigned)(wms % 1000u);
+        struct tm tmv;
+#ifdef _WIN32
+        localtime_s(&tmv, &secs);
+#else
+        localtime_r(&secs, &tmv);
+#endif
+        plen = snprintf(prefix, sizeof(prefix),
+                        "[%04d-%02d-%02d %02d:%02d:%02d.%03u][%s][%llu][%s:%d] ",
+                        tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min,
+                        tmv.tm_sec, msec, level_name(level),
+                        (unsigned long long)zn_monotonic_ms(), base, line);
+    }
     (void)plen;
 
     va_list ap_copy;

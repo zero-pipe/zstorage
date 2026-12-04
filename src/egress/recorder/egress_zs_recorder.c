@@ -63,6 +63,8 @@ typedef struct zs_recorder {
     uint32_t dbg_last_dts_ms; /* 诊断：上一视频帧 dts，检测入帧 dts 跳变（拉流丢帧） */
     int dbg_have_dts;
     int64_t dbg_prev_utc_ms; /* 诊断：上一次归一化 utc，测算落后墙钟多少 */
+    int dbg_anomaly;         /* 诊断：当前是否处于异常帧连续段，用于边沿触发、避免刷屏 */
+    int64_t dbg_last_log_ms; /* 诊断：上次异常/恢复日志的墙钟，兼作限流 */
 } zs_recorder;
 
 static struct {
@@ -323,20 +325,29 @@ static void rec_feed(zs_recorder *r, const zms_gop_slot *slot)
         key = slot->keyframe;
         r->last_video_ms = zn_monotonic_ms();
         r->video_wait_logged = 0;
-        /* 诊断：入帧视频 dts 跳变（拉流/解复用丢帧）或归一化时钟重锚。 */
+        /* 诊断：入帧视频 dts 跳变 / 时间戳冻结 / 归一化时钟漂移。
+         * 边沿触发 + 1s 限流：异常连续段只记“开始/恢复”各一次，避免源端 dts
+         * 冻结（每帧 dts 不变、disc=1）时逐帧刷屏。 */
         {
             int64_t w = (int64_t)zms_wall_ms();
             int64_t lag = r->dbg_have_dts ? (w - r->dbg_prev_utc_ms) : 0;
             int32_t dd = r->dbg_have_dts ? (int32_t)((uint32_t)dts - r->dbg_last_dts_ms) : 0;
+            int anomaly = r->dbg_have_dts &&
+                          (dd > 1000 || dd < -100 || co.discontinuity || lag > 3000);
 
-            if (r->dbg_have_dts &&
-                (dd > 1000 || dd < -100 || co.discontinuity || lag > 3000)) {
-                const char *why = (dd > 2000 || dd < 0) ? "gap/back"
-                                  : (lag > 3000)      ? "to-wall"
-                                                      : "normal";
-                zn_warn("[zs] rec vid dts=%u jump=%dms lag=%lldms why=%s wall=%lld utc=%lld disc=%d",
-                        (unsigned)dts, (int)dd, (long long)lag, why, (long long)w,
-                        (long long)co.utc_ms, co.discontinuity);
+            if (anomaly != r->dbg_anomaly) {
+                if (r->dbg_last_log_ms == 0 || w - r->dbg_last_log_ms >= 1000) {
+                    if (anomaly) {
+                        zn_warn("[zs] rec 视频时间戳异常开始 dts=%u jump=%dms lag=%lldms disc=%d "
+                                "（后续同类帧静默，恢复时再记一条）",
+                                (unsigned)dts, (int)dd, (long long)lag, co.discontinuity);
+                    } else {
+                        zn_info("[zs] rec 视频时间戳恢复正常 dts=%u lag=%lldms", (unsigned)dts,
+                                (long long)lag);
+                    }
+                    r->dbg_last_log_ms = w;
+                }
+                r->dbg_anomaly = anomaly;
             }
             r->dbg_last_dts_ms = (uint32_t)dts;
             r->dbg_have_dts = 1;

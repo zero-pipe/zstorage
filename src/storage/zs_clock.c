@@ -126,10 +126,27 @@ void zs_clock_input(zs_clock *c, int64_t raw_pts_90k, int64_t wall_ms, uint32_t 
     delta = zs_wrap_delta(raw, c->last_raw);
     step = (int64_t)frame_dur_ms * ZS_CLOCK_TS_HZ;
 
-    if (delta <= 0) {
-        /* PTS 倒退 / 相机重启归零 / 短时抖动：按帧长前进一步，保持时间轴
-         * 连续，不向墙钟跳跃（跳跃会在录像里挖出秒级空洞）。 */
-        zs_clock_advance_step(c, step);
+    if (delta == 0) {
+        /* 时间戳冻结（源端编码器 dts 不前进、反复送重复帧）：真实时间仍在流逝，
+         * 对齐墙钟推进——既不挖洞（utc 已贴墙，每帧只前进一个帧间隔），也不让 utc
+         * 在冻结期间无限落后（否则解冻时会被当成“大断流”一把跳到墙钟，挖出大洞）。*/
+        zs_clock_advance_to_wall(c, wall_ms, step);
+        c->last_raw = raw;
+        c->disc_count++;
+        if (out) {
+            out->discontinuity = 1;
+        }
+        goto emit;
+    }
+    if (delta < 0) {
+        if (delta < -(int64_t)c->gap_ms * ZS_CLOCK_TS_HZ) {
+            /* 大倒退 = 相机重启/归零：真实时间流逝，对齐墙钟体现断口。 */
+            zs_clock_advance_to_wall(c, wall_ms, step);
+        } else {
+            /* 小倒退 / 短时抖动：按帧长前进一步，保持时间轴连续，不向墙钟跳跃
+             * （跳跃会在录像里挖出秒级空洞）。 */
+            zs_clock_advance_step(c, step);
+        }
         c->last_raw = raw;
         c->disc_count++;
         if (out) {

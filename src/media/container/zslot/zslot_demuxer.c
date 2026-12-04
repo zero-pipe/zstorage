@@ -23,7 +23,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ZS_DEMUX_CHUNK (192u * 1024u)
+/* 每次喂给 PS 解复用器的字节数。必须足够小：一次 feed 会同步回调式地把该块内
+ * 的所有 PES 帧灌进点播 fifo（VOD_LANE_BUFFER_CAP=256、高水位 128）。若一块
+ * 内帧数超过 (cap - 高水位)，file_reader 的写端会因 fifo 满返回 BUFFER_TOO_SMALL
+ * 并把该帧丢弃（静默），表现为回放里凭空跳过大段、PTS 前跳——正是“播一段就卡/跳”
+ * 的根因。块越大越容易越过水位。取 16KB：典型 ~45 字节/槽、帧更密也仍远低于水位，
+ * 使 file_reader 在每个小块之后都能按高水位停下来，永不溢出丢帧。 */
+#define ZS_DEMUX_CHUNK (16u * 1024u)
 #define ZS_DEMUX_TRACK_VIDEO 1u
 #define ZS_DEMUX_TRACK_AUDIO 2u
 
