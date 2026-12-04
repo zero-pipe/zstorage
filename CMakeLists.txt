@@ -21,18 +21,23 @@ option(ZCS_BUILD_FUZZ "Build fuzz targets" OFF)
 
 # 方案B：以 add_subdirectory 内联 zmedia-server 源码（三方库模块依赖）。
 # 改完 zmedia-server 源码后，zstorage 重新构建即生效，无需 install / 拷贝。
-set(ZMS_SOURCE_DIR "" CACHE PATH "Path to zmedia-server source tree (inlined via add_subdirectory)")
+set(ZMS_SOURCE_DIR "" CACHE PATH "Path to zmedia-server source tree (default: 3rdpart/zmedia-server submodule)")
 if (NOT ZMS_SOURCE_DIR)
-    get_filename_component(_zms_sibling "${CMAKE_CURRENT_SOURCE_DIR}/../zmedia-server" ABSOLUTE)
-    if (EXISTS "${_zms_sibling}/include/zms/sdk/streaming.h")
-        set(ZMS_SOURCE_DIR "${_zms_sibling}")
+    # 优先用 submodule（3rdpart/zmedia-server）；未初始化时回退到同级 ../zmedia-server（本地开发）。
+    if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zmedia-server/include/zms/sdk/streaming.h")
+        set(ZMS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zmedia-server")
+    else ()
+        get_filename_component(_zms_sibling "${CMAKE_CURRENT_SOURCE_DIR}/../zmedia-server" ABSOLUTE)
+        if (EXISTS "${_zms_sibling}/include/zms/sdk/streaming.h")
+            set(ZMS_SOURCE_DIR "${_zms_sibling}")
+        endif ()
+        unset(_zms_sibling)
     endif ()
-    unset(_zms_sibling)
 endif ()
 if (NOT ZMS_SOURCE_DIR OR NOT EXISTS "${ZMS_SOURCE_DIR}/include/zms/sdk/streaming.h")
     message(FATAL_ERROR
-        "zmedia-server source not found. Pass -DZMS_SOURCE_DIR=<path> "
-        "or place the zmedia-server repo next to zstorage.")
+        "zmedia-server source not found. Run 'git submodule update --init --recursive', "
+        "or pass -DZMS_SOURCE_DIR=<path>.")
 endif ()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/build.local.cmake OPTIONAL)

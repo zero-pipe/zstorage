@@ -7,13 +7,14 @@ ZCS 是零云存储组件：按通道主动拉流，把视频以 MPEG-PS 写进�
 - **做**：PS 录像落盘、关键帧索引、录像查询/删除、节点状态上报、RTSP 回放、平台回调（webhook）。
 - **不做**：MP4 点播/录制、HLS/DASH/HTTP-FLV 播放、WebRTC、SRT、ONVIF、GB28181。相关模块已从代码和配置中裁剪。
 
-媒体/协议/会话栈由 zmedia-server 提供，通过 `add_subdirectory` 以源码内联方式作为三方模块依赖构建（产出 `zms` 目标及其传递依赖 `znet`/`zbase`/`lib*`/`zmedia_core`）。本仓库只保留云存储业务；`3rdpart/` 仅保留固定版本 SQLite。
+媒体/协议/会话栈由 zmedia-server 提供，作为 git submodule 放在 `3rdpart/zmedia-server`，通过 `add_subdirectory` 源码内联构建（产出 `zms` 目标及传递依赖 `znet`/`zbase`/`lib*`/`zmedia_core`）。本仓库只保留云存储业务；其它 `3rdpart/` 仅含固定版本 SQLite。
 
 ## 构建与运行
 
-zmedia-server 默认在同级目录 `../zmedia-server` 查找，也可用 `-DZMS_SOURCE_DIR=<path>` 指定。改完 zmedia-server 源码后重新构建本工程即生效，无需 install / 拷贝。
+首次检出后先拉取子模块。默认使用 `3rdpart/zmedia-server`（未初始化时回退到同级 `../zmedia-server`），也可用 `-DZMS_SOURCE_DIR=<path>` 指向任意 zmedia-server 源码树。改完 zmedia-server 源码后重新构建本工程即生效，无需 install / 拷贝。
 
 ```bash
+git submodule update --init --recursive
 cmake -S . -B build -DZN_BUILD_EXAMPLES=ON
 cmake --build build --config Release
 

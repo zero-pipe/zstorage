@@ -6,10 +6,13 @@ zmedia-server 提供（以源码内联 `add_subdirectory` 方式构建）；本�
 
 ## 构建
 
-zmedia-server 默认在同级目录 `../zmedia-server` 查找，也可用 `-DZMS_SOURCE_DIR=<path>` 指定；
-改完 zmedia-server 源码后重新构建本工程即生效，无需 install / 拷贝。
+zmedia-server 作为 git submodule 放在 `3rdpart/zmedia-server`（首次检出后先
+`git submodule update --init --recursive`）；未初始化时回退到同级 `../zmedia-server`，
+也可用 `-DZMS_SOURCE_DIR=<path>` 指定来源。改完 zmedia-server 源码后重新构建本工程即生效，
+无需 install / 拷贝。
 
 ```sh
+git submodule update --init --recursive
 cmake -S . -B build-zms-link -G "Visual Studio 16 2019" -A x64 \
   -DZCS_BUILD_TESTS=ON -DZN_BUILD_EXAMPLES=ON \
   -DOPENSSL_ROOT_DIR="C:/Program Files/OpenSSL-Win64"
