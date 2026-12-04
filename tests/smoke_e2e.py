@@ -32,8 +32,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def find_server_binary():
-    """在常见构建目录里找 zcs 可执行文件（ZCS_SERVER_BIN 可显式指定）。"""
-    names = ["zcs.exe", "zcs"]
+    """在常见构建目录里找 zcs_server 可执行文件（ZCS_SERVER_BIN 可显式指定）。"""
+    names = ["zcs_server.exe", "zcs_server"]
     env_bin = os.environ.get("ZCS_SERVER_BIN", "")
     if env_bin and os.path.isfile(env_bin):
         return env_bin

@@ -36,7 +36,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r zcs && useradd -r -g zcs -d /var/lib/zcs -s /sbin/nologin zcs
 
-COPY --from=build /src/build/examples/zcs /usr/local/bin/zcs
+COPY --from=build /src/build/examples/zcs_server /usr/local/bin/zcs_server
 COPY conf/config.ini /etc/zcs/config.ini
 
 RUN mkdir -p /var/lib/zcs/storage /var/log/zcs \
@@ -48,5 +48,5 @@ WORKDIR /var/lib/zcs
 # HTTP(WebAPI) / RTSP(回放) / RTMP(拉流接入)
 EXPOSE 8180 8654 2035
 
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/zcs"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/zcs_server"]
 CMD ["--config", "/etc/zcs/config.ini", "--log", "/var/log/zcs/zcs.log"]

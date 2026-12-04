@@ -1,19 +1,28 @@
 /**
- * ZCS 综合媒体服务（薄封装，逻辑在 zms_server 接口）。
+ * ZCS 综合媒体服务示例（薄封装，逻辑在 zms_server 接口）。
  *
- *   zcs [--config config.ini] [--log file] [--seconds N]
+ *   zcs_server [--config config.ini] [--log file] [--seconds N]
+ *
+ * 单一入口：命令行解析 + 事件钩子 + 服务生命周期全在本文件内。
  */
-#include "demo_server_runtime.h"
 #include "zms/core/event.h"
 #include "zms/server.h"
 #include "zn/util/log.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(_WIN32)
 #include <windows.h>
 #endif
+
+typedef struct zcs_demo_args {
+    const char *config_path;
+    const char *log_file_override;
+    /** -1 = 一直运行；>= 0 = 运行指定秒数后退出 */
+    int seconds;
+} zcs_demo_args;
 
 static void setup_console_utf8(void)
 {
@@ -22,6 +31,38 @@ static void setup_console_utf8(void)
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 #endif
+}
+
+static void demo_args_default(zcs_demo_args *args)
+{
+    args->config_path = NULL;
+    args->log_file_override = NULL;
+    args->seconds = -1;
+}
+
+static void demo_usage(const char *prog)
+{
+    fprintf(stderr, "usage: %s [--config config.ini] [--log file] [--seconds N]\n", prog);
+}
+
+static int demo_parse_args(int argc, char **argv, zcs_demo_args *args)
+{
+    demo_args_default(args);
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
+            args->config_path = argv[++i];
+        } else if (strcmp(argv[i], "--log") == 0 && i + 1 < argc) {
+            args->log_file_override = argv[++i];
+        } else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
+            args->seconds = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            demo_usage(argv[0]);
+            exit(0);
+        } else {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static void on_publish(const zms_media_tuple *t, zms_media_origin origin, void *user)
@@ -64,15 +105,14 @@ static void on_none_reader(const zms_media_tuple *t, void *user)
 
 int main(int argc, char **argv)
 {
-    zcs_demo_server_args args;
+    zcs_demo_args args;
     zms_server *srv;
     zms_server_hooks hooks;
 
     setup_console_utf8();
 
-    zcs_demo_server_args_default(&args);
-    if (zcs_demo_server_parse_args(argc, argv, &args) != 0) {
-        zcs_demo_server_print_usage(argv[0], NULL);
+    if (demo_parse_args(argc, argv, &args) != 0) {
+        demo_usage(argv[0]);
         return 1;
     }
 
