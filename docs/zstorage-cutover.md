@@ -1,29 +1,24 @@
 # zstorage 收口：进程内链接 libzms
 
 2026-12 起，zstorage 不再维护自己的流媒体栈：协议、会话、转发、VOD、WebAPI、配置等全部由
-安装版 `libzms` 提供；本仓库只保留云存储业务（槽位池 / PS 写入 / 索引 / 回放定位 /
-SQLite 持久化 / 平台 API / 宿主 webhook）与平台对接。
+zmedia-server 提供（以源码内联 `add_subdirectory` 方式构建）；本仓库只保留云存储业务
+（槽位池 / PS 写入 / 索引 / 回放定位 / SQLite 持久化 / 平台 API / 宿主 webhook）与平台对接。
 
 ## 构建
 
-```sh
-# 1) zmedia-server：构建并安装 SDK（含 znet / zice）
-cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release --config Release
-cmake --install build-release --config Release --prefix <ZMS_PREFIX>
+zmedia-server 默认在同级目录 `../zmedia-server` 查找，也可用 `-DZMS_SOURCE_DIR=<path>` 指定；
+改完 zmedia-server 源码后重新构建本工程即生效，无需 install / 拷贝。
 
-# 2) zstorage：只保留业务源码，链接安装产物
+```sh
 cmake -S . -B build-zms-link -G "Visual Studio 16 2019" -A x64 \
-  -DZMS_PREFIX=<ZMS_PREFIX> -DZCS_BUILD_TESTS=ON -DZN_BUILD_EXAMPLES=ON \
+  -DZCS_BUILD_TESTS=ON -DZN_BUILD_EXAMPLES=ON \
   -DOPENSSL_ROOT_DIR="C:/Program Files/OpenSSL-Win64"
 cmake --build build-zms-link --config Release
 cd build-zms-link && ctest -C Release --output-on-failure
 ```
 
-zstorage 仍保留 `3rdpart/`（zbase / znet / zmedia/*）用于解析 `zms.lib` 的传递符号；
-这些副本与 zmedia-server 的 vendored 副本已对齐（含 UDP 8MB `SO_RCVBUF`、同批次定时器
-取消 UAF 防护）。`3rdpart/sqlite3/` 是官方 amalgamation（3.45.1），固定版本随源码编译，
-不依赖系统 sqlite。
+本仓库 `3rdpart/` 只保留官方 SQLite amalgamation（3.45.1），固定版本随源码编译，不依赖系统
+sqlite。zbase / znet / zmedia 等由内联的 zmedia-server 提供，不再维护 vendored 副本。
 
 ## 宿主扩展点
 
