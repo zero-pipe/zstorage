@@ -86,7 +86,7 @@ secret=
 [hook]
 # 事件通知（单向 HTTP POST，不参与鉴权 —— 鉴权见 [auth]）。
 #   事件：on_stream_changed / on_stream_none_reader / on_play_stop /
-#         on_server_started / on_record_mp4
+#         on_server_started / on_record_object
 # 0=关闭；1=开启。接入自己的业务后台时打开
 enable=1
 # 单次 HTTP 超时（秒）
@@ -102,13 +102,12 @@ on_play_stop=http://127.0.0.1:18080/index/hook/on_play_stop
 on_server_started=http://127.0.0.1:18080/index/hook/on_server_started
 on_server_keepalive=http://127.0.0.1:18080/index/hook/on_server_keepalive
 keepalive_interval_sec=30
-on_record_mp4=http://127.0.0.1:18080/index/hook/on_record_mp4
 # 云存储节点自注册/心跳（与取流 ZCS 节点分离，平台落独立表登记存储节点）。
 # 留空=不当存储节点上报。载荷含 type=zstorage、容量/已用。
 on_storage_started=http://127.0.0.1:18080/index/hook/on_storage_started
 on_storage_keepalive=http://127.0.0.1:18080/index/hook/on_storage_keepalive
-# PS 槽位封口完成通知：平台据此登记 zws_cloud_record（回放时间轴数据源）
-on_record_ps=http://127.0.0.1:18080/index/hook/on_record_ps
+# 录像对象封口完成通知（PS/MP4/FMP4 统一）：平台据此登记录像对象
+on_record_object=http://127.0.0.1:18080/index/hook/on_record_object
 # 哪些推流来源触发 on_stream_changed（斜杠分隔）
 stream_changed_schemas=rtsp/rtmp/srt/rtp-ps/webrtc
 
@@ -176,8 +175,7 @@ max_sessions=0
 max_sessions_per_ip=0
 
 [record]
-# 本地 MP4 录像（推流时是否录像由推流 URL 的 enable_mp4 参数决定）
-# 录像落在 {root}/{stream}/{YYYY-MM-DD}/{YYYYMMDDHHMMSS}.mp4
+# 通用 VOD 点播/文件访问（zms 只提供播放能力，录制由 zstorage 承担）
 # 录制 app 名（点播/文件访问使用的 app，默认 vod）
 app=vod
 # 回放 app 名（槽位回放使用的 RTSP app，默认 playback）。
@@ -187,18 +185,12 @@ playback_app=playback
 root=./www/record
 # 1 = 循环播放同一个文件（点播循环）；0=播完停止
 file_repeat=0
-# 单个录像文件最大时长（秒），到时自动切新文件
-mp4_max_second=180
-# 录像根目录总大小上限（MB），0=不限；超出时删除最旧文件
-max_total_mb=0
-# 低于该剩余磁盘（MB）暂停录制；0=不检查
-free_space_check_mb=0
 
 [storage]
 # 中心视频云存储（zstorage）：按预分配槽位写标准 MPEG-PS，断电可恢复。
 # 磁盘是"一次预分配、循环使用"：删除旧录像不释放磁盘，槽位回收后复用。
 # 容量与保留天数同时生效，哪个先到就按哪个回收。
-# 是否启用云存储写入；0=只用上面的 MP4 录制
+# 是否启用云存储写入；0=不启用（仅做通用流媒体转发）
 enable=0
 # 槽位目录（建议挂独立盘）
 dir=./www/zstorage
@@ -228,6 +220,16 @@ gap_seal_ms=5000
 # rtsp://<pull_host>:<pull_port>/live/<channel_key> 拼装取流地址
 pull_host=127.0.0.1
 pull_port=554
+
+# 默认录像格式：1=ps 2=mp4 3=fmp4（可被 record/start?format= 覆盖）
+default_format=1
+
+[db]
+# 本地 SQLite：录制任务、录像对象与删除队列的权威清单。
+# 崩溃重启后据此自动续录、续删；留空则退化为纯扫盘。
+path=./www/zstorage/zstorage.db
+# 1=启动时按 want=1 的任务自动恢复拉流与录制；0=只标记中断等平台重下发
+auto_resume=1
 
 [play]
 # ── 播放侧 pacing（影响延迟、卡顿与首屏速度）──────────────────────────────

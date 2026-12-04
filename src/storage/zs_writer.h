@@ -15,8 +15,8 @@
  *   - 槽位切换只在关键帧边界发生，保证每个槽位都从 IDR 起播；
  *   - 通道刚起来时如果不是关键帧，这些帧直接丢弃，等到第一个关键帧再开槽。
  */
-#ifndef ZCS_SRC_STORAGE_ZS_WRITER_H
-#define ZCS_SRC_STORAGE_ZS_WRITER_H
+#ifndef ZMS_SRC_STORAGE_ZS_WRITER_H
+#define ZMS_SRC_STORAGE_ZS_WRITER_H
 
 #include "storage/zs_pool.h"
 
@@ -72,4 +72,4 @@ int zs_writer_active(const zs_writer *w);
 }
 #endif
 
-#endif /* ZCS_SRC_STORAGE_ZS_WRITER_H */
+#endif /* ZMS_SRC_STORAGE_ZS_WRITER_H */

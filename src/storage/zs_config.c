@@ -6,7 +6,7 @@
 
 #include <string.h>
 
-void zs_pool_opts_from_config(zs_pool_opts *out, const zcs_storage_config *cfg)
+void zs_pool_opts_from_config(zs_pool_opts *out, const zs_settings *cfg)
 {
     zs_pool_opts def;
 
@@ -21,8 +21,7 @@ void zs_pool_opts_from_config(zs_pool_opts *out, const zcs_storage_config *cfg)
     memset(out, 0, sizeof(*out));
     out->dir = cfg->dir[0] ? cfg->dir : NULL;
     out->capacity_bytes = cfg->capacity_gb > 0 ? (uint64_t)cfg->capacity_gb * ZS_GB
-                                               : def.capacity_bytes;
-    out->retention_days = cfg->retention_days > 0 ? (uint32_t)cfg->retention_days
+                                               : def.capacity_bytes;    out->retention_days = cfg->retention_days > 0 ? (uint32_t)cfg->retention_days
                                                   : def.retention_days;
     out->slot_bytes = cfg->slot_size_mb > 0 ? (uint64_t)cfg->slot_size_mb * ZS_MB
                                             : def.slot_bytes;
@@ -33,7 +32,7 @@ void zs_pool_opts_from_config(zs_pool_opts *out, const zcs_storage_config *cfg)
                                   : def.free_watermark_pct;
 }
 
-void zs_writer_opts_from_config(zs_writer_opts *out, const zcs_storage_config *cfg, zs_pool *pool,
+void zs_writer_opts_from_config(zs_writer_opts *out, const zs_settings *cfg, zs_pool *pool,
                                 uint32_t channel_id, const char *stream)
 {
     if (!out) {

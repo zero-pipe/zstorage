@@ -323,22 +323,22 @@ static int test_writer_waits_keyframe(void)
 
 static int test_config_bridge(void)
 {
-    zcs_config cfg;
+    zs_settings cfg;
     zs_pool_opts po;
     zs_writer_opts wo;
 
-    zcs_config_default(&cfg);
+    zs_settings_default(&cfg);
     /* 默认 2TB / 7 天 */
-    CHECK(cfg.storage.capacity_gb == 2048);
-    CHECK(cfg.storage.retention_days == 7);
+    CHECK(cfg.capacity_gb == 2048);
+    CHECK(cfg.retention_days == 7);
 
-    zs_pool_opts_from_config(&po, &cfg.storage);
+    zs_pool_opts_from_config(&po, &cfg);
     CHECK(po.capacity_bytes == 2048ULL * ZS_GB);
     CHECK(po.retention_days == 7);
     CHECK(po.slot_bytes == 256ULL * ZS_MB);
     CHECK(po.index_bytes == 1024u * 1024u);
 
-    zs_writer_opts_from_config(&wo, &cfg.storage, NULL, 9, "cam1");
+    zs_writer_opts_from_config(&wo, &cfg, NULL, 9, "cam1");
     CHECK(wo.channel_id == 9);
     CHECK(wo.flush_bytes == 512u * 1024u);
     CHECK(wo.flush_ms == 1000u);
@@ -346,9 +346,9 @@ static int test_config_bridge(void)
     CHECK(wo.slot_seal_margin == 4ULL * ZS_MB);
 
     /* 0/负值全部退回默认，不允许把池算成 0 容量 */
-    cfg.storage.capacity_gb = 0;
-    cfg.storage.slot_size_mb = -1;
-    zs_pool_opts_from_config(&po, &cfg.storage);
+    cfg.capacity_gb = 0;
+    cfg.slot_size_mb = -1;
+    zs_pool_opts_from_config(&po, &cfg);
     CHECK(po.capacity_bytes == 2ULL * 1024ULL * ZS_GB);
     CHECK(po.slot_bytes == 256ULL * ZS_MB);
     return 0;
