@@ -125,10 +125,11 @@ static int test_clock_restart(void)
     int64_t last;
 
     CHECK(c != NULL);
-    zs_clock_input(c, 100000, wall, 40, &o);
-    zs_clock_input(c, 103600, wall + 40, 40, &o);
+    /* 起始 PTS 取相机已运行一段时间后的较大值（回退幅度远超 gap_ms 阈值）。 */
+    zs_clock_input(c, 9000000, wall, 40, &o);
+    zs_clock_input(c, 9003600, wall + 40, 40, &o);
     last = o.pts_90k;
-    /* 相机重启：PTS 归零，墙钟已过 3 秒 */
+    /* 相机重启：PTS 归零 = 大步回退（> gap_ms），按真实断流对齐墙钟；墙钟已过 3 秒。 */
     zs_clock_input(c, 0, wall + 3000, 40, &o);
     CHECK(o.discontinuity == 1);
     CHECK(o.pts_90k > last);

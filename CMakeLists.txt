@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.14)
 project(zcs C)
 
-# zstorage 收口版（2026-12）：流媒体/协议/会话全部由安装版 libzms 提供，
+# zstorage 收口版（2026-12）：流媒体/协议/会话全部由 zmedia-server（源码内联）提供，
 # 本工程只保留云存储业务（槽位/PS录制/回放/平台API）与平台对接。
 if (WIN32)
     add_compile_definitions(WIN32_LEAN_AND_MEAN)
@@ -19,18 +19,21 @@ option(ZCS_BUILD_TESTS "Build ZCS automated tests" OFF)
 option(ZN_BUILD_EXAMPLES "Build ZCS demo executables" ON)
 option(ZCS_BUILD_FUZZ "Build fuzz targets" OFF)
 
-# 安装版 libzms（cmake --install zmedia-server --prefix <dir>）
-set(ZMS_PREFIX "" CACHE PATH "Prefix of installed zmedia-server (libzms.a + include/zms)")
-if (NOT ZMS_PREFIX)
-    message(FATAL_ERROR "ZMS_PREFIX is required; install zmedia-server and pass -DZMS_PREFIX=<prefix>")
+# 方案B：以 add_subdirectory 内联 zmedia-server 源码（三方库模块依赖）。
+# 改完 zmedia-server 源码后，zstorage 重新构建即生效，无需 install / 拷贝。
+set(ZMS_SOURCE_DIR "" CACHE PATH "Path to zmedia-server source tree (inlined via add_subdirectory)")
+if (NOT ZMS_SOURCE_DIR)
+    get_filename_component(_zms_sibling "${CMAKE_CURRENT_SOURCE_DIR}/../zmedia-server" ABSOLUTE)
+    if (EXISTS "${_zms_sibling}/include/zms/sdk/streaming.h")
+        set(ZMS_SOURCE_DIR "${_zms_sibling}")
+    endif ()
+    unset(_zms_sibling)
 endif ()
-if (NOT EXISTS "${ZMS_PREFIX}/include/zms/sdk/streaming.h")
-    message(FATAL_ERROR "Invalid ZMS_PREFIX: ${ZMS_PREFIX}/include/zms/sdk/streaming.h not found")
+if (NOT ZMS_SOURCE_DIR OR NOT EXISTS "${ZMS_SOURCE_DIR}/include/zms/sdk/streaming.h")
+    message(FATAL_ERROR
+        "zmedia-server source not found. Pass -DZMS_SOURCE_DIR=<path> "
+        "or place the zmedia-server repo next to zstorage.")
 endif ()
-find_library(ZMS_LIBRARY zms PATHS "${ZMS_PREFIX}/lib" "${ZMS_PREFIX}/lib64" REQUIRED)
-find_library(ZNET_LIBRARY znet PATHS "${ZMS_PREFIX}/lib" REQUIRED)
-# zms.a 的 WebRTC 目标引用 zice（ice_agent_*）；新安装包已随 zms 一并安装。
-find_library(ZICE_LIBRARY zice PATHS "${ZMS_PREFIX}/lib" REQUIRED)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/build.local.cmake OPTIONAL)
 if (ZCS_BUILD_TESTS)
@@ -38,9 +41,6 @@ if (ZCS_BUILD_TESTS)
     enable_testing()
 endif ()
 
-# 保留 vendored 3rdpart：静态 zms.lib 的传递符号（znet/zbase/libmpeg/…/zmedia_core）
-# 由这里提供。它们与 zms 构建时的 vendored 副本字节一致（收口前已比对）。
-set(ZCS_KIT "${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zmedia")
 # vendored SQLite amalgamation：固定版本，避免各平台/CI 依赖系统 sqlite。
 add_library(sqlite3 STATIC ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/sqlite3/sqlite3.c)
 target_include_directories(sqlite3 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/sqlite3)
@@ -54,20 +54,15 @@ if (MSVC)
 else ()
     target_compile_options(sqlite3 PRIVATE -w)
 endif ()
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zbase)
-add_subdirectory(3rdpart/znet)
-foreach(_kit libcore libmpeg libflv libhls librtp libsdp libmov libmkv libdash)
-    add_subdirectory(${ZCS_KIT}/${_kit})
-endforeach()
-foreach(_zcs_3p libflv libdash libhls libmkv libmpeg librtp libsdp libmov)
-    if(TARGET ${_zcs_3p})
-        if(MSVC)
-            target_compile_options(${_zcs_3p} PRIVATE /wd4018 /wd4996 /wd4244)
-        else()
-            target_compile_options(${_zcs_3p} PRIVATE -w)
-        endif()
-    endif()
-endforeach()
+
+# 内联 zmedia-server：以子工程构建 zms 及其传递依赖（znet/zbase/lib*/zmedia_core）。
+# zstorage 只用 RTSP，关闭 WebRTC/SRT；作为子工程时跳过 zms 的安装/示例/测试。
+set(ZMS_AS_SUBPROJECT  ON  CACHE BOOL "" FORCE)
+set(ZMS_ENABLE_WEBRTC  OFF CACHE BOOL "" FORCE)
+set(ZMS_ENABLE_SRT     OFF CACHE BOOL "" FORCE)
+set(ZMS_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+set(ZMS_BUILD_FUZZ     OFF CACHE BOOL "" FORCE)
+add_subdirectory(${ZMS_SOURCE_DIR} ${CMAKE_BINARY_DIR}/_zmedia-server)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/zcs_sources.cmake)
 
@@ -79,12 +74,9 @@ add_library(zcs_business OBJECT ${ZCS_BUSINESS_SOURCES})
 target_include_directories(zcs_business PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${ZMS_PREFIX}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/sqlite3
-    ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zbase/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/znet/include
-    ${ZCS_KIT}/libmov/source
-    ${ZCS_KIT}/libmov/include)
+    ${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/sqlite3)
+# 经 zms 目标继承 include（zms/zn/zb/mov-*）与平台宏（OS_WINDOWS 等，zbase PUBLIC 导出）。
+target_link_libraries(zcs_business PRIVATE zms)
 target_compile_definitions(zcs_business PRIVATE ${ZCS_LAYER_DEFS})
 if (MSVC)
     target_compile_definitions(zcs_business PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -102,11 +94,11 @@ target_include_directories(zcs
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
-        ${ZMS_PREFIX}/include
+        ${ZMS_SOURCE_DIR}/include
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(zcs PUBLIC ${ZMS_LIBRARY} ${ZNET_LIBRARY} ${ZICE_LIBRARY}
-    zbase libmpeg libflv libhls librtp libsdp libmov libmkv libdash zmedia_core)
+# zms 以 PUBLIC 传递 znet/zbase/lib*/zmedia_core；LinkOnly 的 zmedia_core 也会随静态链接带上。
+target_link_libraries(zcs PUBLIC zms)
 target_link_libraries(zcs PRIVATE sqlite3)
 if(WIN32)
     target_link_libraries(zcs PRIVATE ws2_32)
