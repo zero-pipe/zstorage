@@ -1,0 +1,146 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# zmedia-server 高级配置参考（zms_config.advanced.example）
+#
+# 这是「参考手册」，不直接使用：里面的键全是可选项，省略即用内置默认值。
+# 需要调优时，把相应行【拷回】 zms_config.ini 的对应 section 再改。
+#
+# 分组： [general 高级] → [hook 媒体事件] → [rtsp 调优] → [protocol]
+#        → [record] → [play]（播放 pacing）→ [proxy] → [ssl]
+#
+# 值解析：按「原样文本」解析，不做行内注释剥离 —— 注释不要写在值的同一行。
+# ═══════════════════════════════════════════════════════════════════════════
+
+# ═══ [general] 高级：线程 / 缓冲 / 流缓存 / 身份 ══════════════════════════════
+[general]
+# 单文件上限(MB)；0=不轮转（不推荐）
+log_max_mb=128
+# 轮转保留份数；0=不删旧文件
+log_keep_count=5
+# IO poller 线程数。经验值 4-8（单机几十路以内）；所有协议监听与连接都跑在这组线程上
+poller_threads=8
+# 小对象缓冲池开关 1=开；模式 global / per_poller / hybrid
+buf_pool_enable=1
+buf_pool_mode=hybrid
+# 每个尺寸桶缓存对象数上限；0=编译默认(128)
+buf_pool_max=128
+# 点播磁盘阻塞任务线程数；0=在 IO poller 上同步执行（会阻塞，不推荐）
+vod_work_threads=2
+# 所有 TCP 服务的监听地址；0.0.0.0=所有网卡，填具体 IP 限定单网卡
+listen_host=0.0.0.0
+# 1=按 vhost 区分多租户；0=全部归一为默认 vhost（单机用 0）
+enableVhost=0
+# zms 侧服务器标识（zms 自己的 webhook 上报用；与 zstorage 的 server_id 各是各的）
+media_server_id=1
+# 直播 GOP 缓存目标保留段数 / 时间窗(秒，0=关闭) / 每路字节上限(0=编译默认 8MB)
+gop_target_gops=3
+gop_cache_sec=5
+gop_max_bytes=0
+# 无观众后保留流多久(毫秒)再销毁；点播/直播重连可避免反复建流
+stream_none_reader_delay_ms=20000
+
+
+# ═══ [hook] 媒体侧事件（存储节点一般不用，留空避免与[callback]互相干扰）════════
+[hook]
+enable=0
+timeout_sec=10
+retry=1
+retry_delay=3
+# 回调基地址：各事件只写相对路径，加载后拼成完整 URL；换 IP/端口/域名只改这一处。
+#   也可以把某个 on_* 写成完整 http(s):// 地址指向别处（原样使用）。
+base_url=
+on_stream_changed=
+on_stream_none_reader=
+on_play_stop=
+on_server_started=
+on_server_keepalive=
+keepalive_interval_sec=30
+stream_changed_schemas=rtsp/rtmp/srt/rtp-ps/webrtc
+
+
+# ═══ [rtsp] 调优 ═════════════════════════════════════════════════════════════
+[rtsp]
+sslport=0
+# 访问鉴权：两者都非空才生效（Digest）；公网务必设置
+auth_user=
+auth_pass=
+# 仅测试用：1=对 SETUP 一律返回 461。生产用 0
+test_reject_tcp_setup=0
+# 强制 RTP 传输：-1=遵循客户端 / 0=仅 TCP / 1=仅 UDP / 2=组播。UDP 丢包严重时设 0
+rtpTransportType=-1
+# RTSP 组播出流：地址 / 起始端口(0=关闭) / TTL
+multicast_addr=239.255.42.99
+multicast_port_base=0
+multicast_ttl=16
+# 1=低延迟：不按播放时钟 pacing（牺牲平滑度）
+low_latency=0
+
+
+# ═══ [protocol] 协议能力与超时 ═══════════════════════════════════════════════
+[protocol]
+enable_rtmp=1
+enable_rtsp=1
+enable_srt=0
+enable_hls=0
+enable_audio=1
+add_mute_audio=1
+# 推流断开后保留流/GOP 的时长(毫秒)；0=立即清理
+continue_push_ms=15000
+# 0=源时间戳 1=接收系统时间（抗源抖动）；2=相对时间（预留）
+modify_stamp=0
+# TCP 会话首包超时(秒)，0=关闭。防半开连接/慢速攻击占 fd
+handshake_timeout_sec=10
+# TCP 会话空闲超时(秒)，0=关闭
+idle_timeout_sec=60
+# 单服务 / 单 IP 最大并发会话数，0=不限（公网建议设单 IP 上限）
+max_sessions=0
+max_sessions_per_ip=0
+
+
+# ═══ [record] 点播/文件访问（录制由 zstorage 承担）════════════════════════════
+[record]
+# 点播 app 名
+app=vod
+# 回放 app 名：zstorage 槽位回放 RTSP 走此 app
+playback_app=playback
+# 点播文件根目录（相对进程工作目录）
+root=./www/record
+file_repeat=0
+
+
+# ═══ [play] 播放 pacing（影响延迟/卡顿/首屏；调优先动 ring_max_lag、pace_lead_ms）══
+[play]
+ring_max_lag=240
+catchup_lag=16
+frame_budget_live=8
+frame_budget_catchup=96
+burst_budget=96
+flv_budget_live=48
+flv_budget_vod=8
+pace_lead_ms=350
+resync_lag=16
+resync_lag_max=960
+resync_cooldown_ms=3000
+slow_consumer_kick_lag=960
+vod_catchup_start=96
+vod_catchup_seek=32
+vod_prefill_lag=32
+
+
+# ═══ [proxy] 拉流代理（pull 留空=不启用）═════════════════════════════════════
+[proxy]
+proxy_pull=
+proxy_app=live
+proxy_stream=
+proxy_prefix=
+retry_count=-1
+reconnect_delay_ms=2000
+
+
+# ═══ [ssl] TLS（与各协议 sslport 配合；空=不启用 TLS 监听）════════════════════
+[ssl]
+cert_file=
+key_file=
+ca_file=
+verify_peer=1
+client_cert=
+client_key=

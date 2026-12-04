@@ -5,7 +5,7 @@
  * 配置文件边界（2026-12 起）：
  *   - zms 的流媒体/协议/会话配置在独立的 zms_config.ini（由 zmedia-server 解析）；
  *   - zstorage 只解析自己的 config.ini：`[zms]`（zms 配置定位）、`[storage]`、
- *     `[db]`、`[hook]`（云存储业务回调）；
+ *     `[db]`、`[callback]`（云存储业务回调，旧名 [hook] 兼容）；
  *   - 共享的“服务端事实”（extern_ip / 端口 / WebAPI secret）不在本 INI 配置，
  *     由组合根从 zms 配置取一次，经 zs_settings_apply_zms() 填入。
  */
@@ -52,9 +52,11 @@ typedef struct zs_settings {
     char zms_dir[ZS_SETTINGS_PATH_MAX];
     char zms_file[ZS_SETTINGS_PATH_MAX];
 
-    /* [hook] 云存储业务回调（由 zstorage 自己投递） */
+    /* [callback] 云存储业务回调（由 zstorage 自己投递；旧名 [hook] 兼容） */
     int hook_enable;
     int keepalive_interval_sec;
+    /** 回调基地址 scheme://host[:port][/前缀]；各事件只写相对路径，加载后拼接。改 IP/端口只改这里。 */
+    char callback_base[ZS_SETTINGS_PATH_MAX];
     char on_storage_started[ZS_SETTINGS_PATH_MAX];
     char on_storage_keepalive[ZS_SETTINGS_PATH_MAX];
     char on_record_object[ZS_SETTINGS_PATH_MAX];
@@ -69,7 +71,7 @@ typedef struct zs_settings {
 
 void zs_settings_default(zs_settings *s);
 
-/** 加载 zstorage 自身 INI（[zms]/[storage]/[db]/[hook]）；文件打不开返回 -1。 */
+/** 加载 zstorage 自身 INI（[zms]/[storage]/[db]/[callback]）；文件打不开返回 -1。 */
 int zs_settings_load_ini(zs_settings *s, const char *path);
 
 /**

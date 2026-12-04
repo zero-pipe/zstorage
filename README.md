@@ -26,10 +26,10 @@ cmake --build build --config Release
 
 配置分两份，边界与 zmedia-server 分离：
 
-- `conf/config.ini`（zstorage 业务）：`[zms]`（zms 配置定位）、`[storage]`（槽位/容量/保留/拉流兜底）、`[db]`（本地 SQLite）、`[hook]`（存储侧回调：节点注册/心跳/封口）。
+- `conf/config.ini`（zstorage 业务）：`[zms]`（zms 配置定位）、`[storage]`（槽位/容量/保留/拉流兜底）、`[db]`（本地 SQLite）、`[callback]`（存储侧回调：节点注册/心跳/封口；旧名 `[hook]` 兼容）。
 - `conf/zms_config.ini`（zmedia-server）：流媒体/协议/端口/鉴权/媒体侧 webhook 等；服务端事实（externIP、端口、`[api] secret`、media_server_id）以它为准，zstorage 启动后自动读取，不再在 config.ini 重复配置。
 
-两份模板：`conf/config.ini.example` / `conf/zms_config.ini.example`；`cp` 后最小化修改 `externIP` 即可。启动仍只传 `--config conf/config.ini`（内部据 `[zms]` 定位 zms_config.ini）。
+模板：`conf/config.ini.example` / `conf/zms_config.ini.example`；`cp` 后最小化修改 `externIP` 即可（zms 模板已瘦身成"只改 externIP"）。调优/高级键见参考手册 `conf/zms_config.advanced.example`（按需拷回 zms_config.ini，省略即用默认值）。启动仍只传 `--config conf/config.ini`（内部据 `[zms]` 定位 zms_config.ini）。
 
 ## HTTP API
 

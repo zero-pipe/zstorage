@@ -107,6 +107,34 @@ int main(void)
     /* storage_server_id 属于 zstorage，不被 zms 覆盖。 */
     CHECK(strcmp(s.storage_server_id, "node-01") == 0);
 
+    /* 新名 [callback] 与旧名 [hook] 等价：同一套字段。 */
+    {
+        zs_settings sc;
+        write_file(tpath("callback.ini"),
+                   "[callback]\n"
+                   "enable=1\n"
+                   "on_record_object=http://cb/rec\n");
+        zs_settings_default(&sc);
+        CHECK(zs_settings_load_ini(&sc, tpath("callback.ini")) == 0);
+        CHECK(sc.hook_enable == 1);
+        CHECK(strcmp(sc.on_record_object, "http://cb/rec") == 0);
+    }
+
+    /* base_url + 相对路径拼接；绝对 URL 原样覆盖。 */
+    {
+        zs_settings sb;
+        write_file(tpath("callback_base.ini"),
+                   "[callback]\n"
+                   "base_url=http://10.0.0.1:18080/index/hook\n"
+                   "on_storage_started=/on_storage_started\n"
+                   "on_storage_keepalive=http://other:9000/k\n");
+        zs_settings_default(&sb);
+        CHECK(zs_settings_load_ini(&sb, tpath("callback_base.ini")) == 0);
+        CHECK(strcmp(sb.on_storage_started,
+                     "http://10.0.0.1:18080/index/hook/on_storage_started") == 0);
+        CHECK(strcmp(sb.on_storage_keepalive, "http://other:9000/k") == 0);
+    }
+
     /* dir 留空：默认相对 config.ini 所在目录解析。 */
     {
         zs_settings s2;

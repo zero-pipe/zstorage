@@ -608,7 +608,7 @@ zms_server *zms_server_create_from_ini(const char *config_path, const char *log_
     /* 先取默认配置再覆盖 ini：保证 ini 里缺省的项都有合理默认值。
      * ini 解析失败是硬错误（用户显式给了路径却读不了，不能静默用默认）。
      *
-     * 配置边界：config_path 是 zstorage 自己的 config.ini（[zms]/[storage]/[db]/[hook]）；
+     * 配置边界：config_path 是 zstorage 自己的 config.ini（[zms]/[storage]/[db]/[callback]，旧名 [hook] 兼容）；
      * zms 的流媒体配置在独立的 zms_config.ini，路径由 [zms] dir/file 指定。 */
     zms_config_default(&s->cfg);
     zs_settings_default(&s->zs_cfg);

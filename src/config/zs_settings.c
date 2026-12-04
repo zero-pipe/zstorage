@@ -102,13 +102,18 @@ static void apply_kv(zs_settings *s, const char *section, const char *key, const
     } else if (strcmp(section, "zms") == 0) {
         if (key_is(key, "dir", "zms_dir"))
             set_str(s->zms_dir, sizeof(s->zms_dir), val);
-        else if (key_is(key, "file", "name", "zms_file"))
+        else if (strcmp(key, "file") == 0 || strcmp(key, "name") == 0 ||
+                 strcmp(key, "zms_file") == 0)
             set_str(s->zms_file, sizeof(s->zms_file), val);
-    } else if (strcmp(section, "hook") == 0) {
+    } else if (strcmp(section, "callback") == 0 || strcmp(section, "hook") == 0) {
+        /* [callback] 为现用名；[hook] 保留兼容，避免旧配置失效。 */
         if (strcmp(key, "enable") == 0)
             s->hook_enable = parse_bool(val);
         else if (key_is(key, "keepalive_interval_sec", "keepaliveIntervalSec"))
             s->keepalive_interval_sec = atoi(val);
+        else if (strcmp(key, "base_url") == 0 || strcmp(key, "baseUrl") == 0 ||
+                 strcmp(key, "callback_base") == 0)
+            set_str(s->callback_base, sizeof(s->callback_base), val);
         else if (strcmp(key, "on_storage_started") == 0)
             set_str(s->on_storage_started, sizeof(s->on_storage_started), val);
         else if (strcmp(key, "on_storage_keepalive") == 0)
@@ -117,6 +122,45 @@ static void apply_kv(zs_settings *s, const char *section, const char *key, const
                  strcmp(key, "on_record_ps") == 0) /* 兼容旧键，统一新名字 */
             set_str(s->on_record_object, sizeof(s->on_record_object), val);
     }
+}
+
+/*
+ * 把事件的相对路径拼到 base_url 上：
+ *   - in 为空 → 输出空（该事件不通知）；
+ *   - in 已含 "://"（绝对 URL）或 base 为空 → 原样保留（向后兼容旧写法）；
+ *   - 否则 base（去尾 '/') + '/' + in（去首 '/'）拼成一个完整 URL。
+ * 这样改 IP/端口只改 [callback] base_url 一处，事件路径保持稳定。
+ */
+static void join_url(const char *base, const char *in, char *out, size_t cap)
+{
+    size_t bl;
+    const char *rel;
+
+    if (!out || cap == 0)
+        return;
+    if (!in || !in[0] || !base || !base[0] || strstr(in, "://")) {
+        set_str(out, cap, in);
+        return;
+    }
+    bl = strlen(base);
+    while (bl > 0 && base[bl - 1] == '/')
+        --bl;
+    rel = in;
+    while (*rel == '/')
+        ++rel;
+    snprintf(out, cap, "%.*s/%s", (int)bl, base, rel);
+}
+
+static void resolve_callback_urls(zs_settings *s)
+{
+    char tmp[ZS_SETTINGS_PATH_MAX];
+
+    join_url(s->callback_base, s->on_storage_started, tmp, sizeof(tmp));
+    set_str(s->on_storage_started, sizeof(s->on_storage_started), tmp);
+    join_url(s->callback_base, s->on_storage_keepalive, tmp, sizeof(tmp));
+    set_str(s->on_storage_keepalive, sizeof(s->on_storage_keepalive), tmp);
+    join_url(s->callback_base, s->on_record_object, tmp, sizeof(tmp));
+    set_str(s->on_record_object, sizeof(s->on_record_object), tmp);
 }
 
 void zs_settings_default(zs_settings *s)
@@ -188,6 +232,7 @@ int zs_settings_load_ini(zs_settings *s, const char *path)
         apply_kv(s, section, p, eq + 1);
     }
     fclose(fp);
+    resolve_callback_urls(s);
     return 0;
 }
 

@@ -1,152 +1,39 @@
 # ═══════════════════════════════════════════════════════════════════════════
-# zmedia-server 配置模板（zms_config.ini）
+# zmedia-server 配置（zms_config.ini）—— 通常只需改 externIP 一项。
 #
-# 本文件只属于 zmedia-server：流媒体 / 协议 / 会话 / 点播 / 鉴权 / 媒体侧 webhook。
-# zstorage 的业务配置在 config.ini（其 [zms] 段指向本文件）。两文件边界互不重叠：
-#   - 服务端事实（externIP / 端口 / [api] secret / media_server_id）以本文件为准；
-#     zstorage 启动后从 zms 配置读取上报，不再在 config.ini 里重复配置。
-#   - 存储侧回调（on_storage_* / on_record_object）与 [storage]/[db] 在 config.ini。
+# 省略的键一律使用内置默认值（见 advanced 模板）。这里的写法是"最小可用"：
+# 只保留部署必改 + 少量常用项；调优/高级键全部集中在 zms_config.advanced.example，
+# 需要时再拷回本文件。
 #
-# 用法：cp conf/zms_config.ini.example conf/zms_config.ini 后最小化修改 externIP 即可。
-#
-# 语法：INI 子集。[section] 分节，key=value 赋值；# 与 ; 开头为注释。
+# 用法： cp conf/zms_config.ini.example conf/zms_config.ini，改 externIP 即可。
+# 图例：  [必填] 部署必改   [常用] 可能会动   [默认示例] 显式钉住的常用默认值
+# 值解析：按「原样文本」解析，不做行内注释剥离 —— 注释不要写在值的同一行。
 # ═══════════════════════════════════════════════════════════════════════════
 
 [general]
-# ── 进程与日志 ─────────────────────────────────────────────────────────────
-# 日志文件（相对进程工作目录）；路径含目录时需目录已存在
-log_file=zcs.log
-# 日志级别：trace / debug / info / warn / error（数字 0-3 亦可）。
-log_level=info
-# 单文件上限（MB）；0=不轮转
-log_max_mb=128
-# 轮转保留份数；0=不删旧文件
-log_keep_count=5
-
-# ── 线程与缓冲 ─────────────────────────────────────────────────────────────
-poller_threads=8
-buf_pool_enable=1
-# 缓冲池模式：global / per_poller / hybrid
-buf_pool_mode=hybrid
-buf_pool_max=128
-# 点播磁盘阻塞任务线程数
-vod_work_threads=2
-
-# ── 网络与身份 ─────────────────────────────────────────────────────────────
-# 所有 TCP 服务的监听地址；0.0.0.0=所有网卡
-listen_host=0.0.0.0
-# 对外公布 IP（本机真实地址）；影响 WebRTC/RTSP/WebAPI 返回的播放地址
+# [必填] 本机对外 IP。影响 WebRTC ICE、RTSP/RTMP SDP 的 c= 地址、WebAPI 返回的播放地址。
+#   局域网填内网 IP，公网填公网 IP；启动时会校验它是否在本机网卡上。
 externIP=192.168.1.4
-# 1 = 按 vhost 区分多租户；0 = 归一为默认 vhost
-enableVhost=0
-# zms 侧服务器标识（zms 自己的 webhook 上报用）。与 zstorage 的 storage_server_id 各是各的。
-media_server_id=1
-
-# ── 流缓存（GOP ring）──────────────────────────────────────────────────────
-gop_target_gops=3
-gop_cache_sec=5
-gop_max_bytes=0
-
-# ── 断流行为 ───────────────────────────────────────────────────────────────
-stream_none_reader_delay_ms=20000
-
-[auth]
-# 推流/播放鉴权：业务侧签发 token，ZMS 本地验签。
-enable=0
-token_param=token
-secret=
-
-[hook]
-# 媒体侧事件通知（单向 HTTP POST）。存储侧回调见 config.ini。
-enable=1
-timeout_sec=10
-retry=1
-retry_delay=3
-# 媒体事件（存储节点不使用，留空避免与 zstorage 存储回调互相干扰）
-on_stream_changed=
-on_stream_none_reader=
-on_play_stop=
-on_server_started=
-on_server_keepalive=
-keepalive_interval_sec=30
-stream_changed_schemas=rtsp/rtmp/srt/rtp-ps/webrtc
-
-# ═══ 协议监听 ══════════════════════════════════════════════════════════════
-
-[rtmp]
-port=1935
-sslport=0
+# [常用] 日志文件（相对进程工作目录）。zstorage 默认写 zcs.log。
+log_file=zcs.log
+# [常用] 日志级别：trace / debug / info / warn / error（数字 0-3 亦可）
+log_level=info
 
 [rtsp]
-# RTSP 端口。默认 8554（554 需要管理员权限）
+# [默认示例] RTSP 端口。内置默认是 554（需要管理员权限），故示例钉为 8554。
+#   回放只走 RTSP，这个端口是 zstorage 对外回放地址的一部分。
 port=8554
-sslport=0
-auth_user=
-auth_pass=
-test_reject_tcp_setup=0
-rtpTransportType=-1
-multicast_addr=239.255.42.99
-multicast_port_base=0
-multicast_ttl=16
-low_latency=0
-
-[http]
-# WebAPI(/index/api/*) + HLS/DASH + HTTP-FLV
-port=8080
-sslport=0
 
 [api]
-# WebAPI 访问密钥；空=只接受本机访问。公网调用必须设置，zstorage 上报时会带上它。
+# [必填-公网] WebAPI(/index/api/*) 访问密钥；空=只接受本机访问。
+#   公网调用必须设置，zstorage 上报时会带上它。
 secret=
 
+# ── [默认示例] zstorage 不使用 SRT / HLS / WebRTC，可显式关掉减少暴露 ─────────
+#   若你的构建未启用这些模块，留着也无副作用。要启用/调优见 advanced 模板。
 [protocol]
-enable_rtmp=1
-enable_rtsp=1
-enable_audio=1
-add_mute_audio=1
-continue_push_ms=15000
-modify_stamp=0
-handshake_timeout_sec=10
-idle_timeout_sec=60
-max_sessions=0
-max_sessions_per_ip=0
+enable_srt=0
+enable_hls=0
 
-[record]
-# 通用 VOD 点播/文件访问（录制由 zstorage 承担）
-app=vod
-playback_app=playback
-root=./www/record
-file_repeat=0
-
-[play]
-ring_max_lag=240
-catchup_lag=16
-frame_budget_live=8
-frame_budget_catchup=96
-burst_budget=96
-flv_budget_live=48
-flv_budget_vod=8
-pace_lead_ms=350
-resync_lag=16
-resync_lag_max=960
-resync_cooldown_ms=3000
-slow_consumer_kick_lag=960
-vod_catchup_start=96
-vod_catchup_seek=32
-vod_prefill_lag=32
-
-[proxy]
-proxy_pull=
-proxy_app=live
-proxy_stream=
-proxy_prefix=
-retry_count=-1
-reconnect_delay_ms=2000
-
-[ssl]
-cert_file=
-key_file=
-ca_file=
-verify_peer=1
-client_cert=
-client_key=
+[webrtc]
+enable=0

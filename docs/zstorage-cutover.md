@@ -46,7 +46,7 @@ WebAPI 的 HTTP 路由（含 `/index/api/record/download`）由 zms 原生提供
 配置文件与 zmedia-server 分离，各管一段：
 
 - `conf/config.ini`（zstorage）：`[zms]`（zms 配置定位 dir/file）、`[storage]`、`[db]`、
-  `[hook]`（存储侧回调 on_storage_* / on_record_object）。由 zstorage 自解析，未知键忽略。
+  `[callback]`（存储侧回调 on_storage_* / on_record_object；旧名 `[hook]` 兼容）。由 zstorage 自解析，未知键忽略。
 - `conf/zms_config.ini`（zmedia-server）：`[general]` / `[auth]` / `[rtsp]` / `[http]` / `[api]` /
   `[protocol]` / `[record]` / `[play]` / `[proxy]` / `[ssl]` 等，由 `zms_config_load_ini()` 解析。
 - 启动只传 `--config conf/config.ini`；组合根据 `[zms]` 定位并加载 zms_config.ini，再把服务端事实
