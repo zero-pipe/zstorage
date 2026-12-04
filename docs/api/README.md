@@ -1,16 +1,11 @@
 # zcs_server 对外接口文档
 
-本目录由 `gen_api_doc.py` 生成，包含两份等价内容：
+本目录包含两份等价内容：
 
 | 文件 | 用途 |
 |---|---|
 | `index.html` | 自包含静态文档（浏览器直接打开，左侧目录 + 详情） |
 | `zcs_server-api.postman_collection.json` | Postman v2.1 集合，**可直接导入** |
-
-重新生成：
-```bash
-python docs/api/gen_api_doc.py
-```
 
 ## 导入 Postman
 
