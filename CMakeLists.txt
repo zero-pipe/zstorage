@@ -16,7 +16,7 @@ set(ZCS_VERSION_PATCH 0)
 
 option(ZCS_BUILD_SHARED "Build shared ZCS library" OFF)
 option(ZCS_BUILD_TESTS "Build ZCS automated tests" OFF)
-option(ZN_BUILD_EXAMPLES "Build ZCS demo executables" ON)
+option(ZCS_BUILD_EXAMPLES "Build ZCS demo executables" ON)
 option(ZCS_BUILD_FUZZ "Build fuzz targets" OFF)
 
 # 方案B：以 add_subdirectory 内联 zmedia-server 源码（三方库模块依赖）。
@@ -64,7 +64,6 @@ endif ()
 # zcs_server 只用 RTSP，关闭 WebRTC/SRT；作为子工程时跳过 zms 的安装/示例/测试。
 set(ZMS_AS_SUBPROJECT  ON  CACHE BOOL "" FORCE)
 set(ZMS_ENABLE_WEBRTC  OFF CACHE BOOL "" FORCE)
-set(ZMS_ENABLE_SRT     OFF CACHE BOOL "" FORCE)
 set(ZMS_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
 set(ZMS_BUILD_FUZZ     OFF CACHE BOOL "" FORCE)
 add_subdirectory(${ZMS_SOURCE_DIR} ${CMAKE_BINARY_DIR}/_zmedia-server)
@@ -113,7 +112,7 @@ target_compile_definitions(zcs PUBLIC
 set_target_properties(zcs PROPERTIES OUTPUT_NAME zcs C_STANDARD 99 C_STANDARD_REQUIRED ON
     POSITION_INDEPENDENT_CODE ON)
 
-if (ZN_BUILD_EXAMPLES)
+if (ZCS_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif ()
 if (ZCS_BUILD_TESTS)
@@ -122,10 +121,3 @@ endif ()
 if (ZCS_BUILD_FUZZ)
     add_subdirectory(fuzz)
 endif ()
-
-install(TARGETS zcs
-    ARCHIVE DESTINATION lib
-    LIBRARY DESTINATION lib
-    RUNTIME DESTINATION bin
-)
-install(DIRECTORY include/zcs DESTINATION include FILES_MATCHING PATTERN "*.h")

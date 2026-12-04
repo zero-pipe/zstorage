@@ -14,14 +14,14 @@
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "ZN_ENABLE_WEPOLL": "ON",
-        "ZN_BUILD_EXAMPLES": "ON",
+        "ZCS_BUILD_EXAMPLES": "ON",
         "ZN_ENABLE_OPENSSL": "ON"
       }
     },
     {
       "name": "windows-minimal",
       "displayName": "Windows Minimal (RTMP/RTSP/HTTP)",
-      "description": "No SRT. WebRTC follows the ZCS_ENABLE_WEBRTC default (ON); pass -DZCS_ENABLE_SRT=ON for SRT.",
+      "description": "zcs_server 只做云存储业务，流媒体栈由内联的 zmedia-server 提供（WebRTC 固定关闭）。",
       "inherits": "windows-base"
     },
     {
@@ -31,7 +31,7 @@
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "ZN_BUILD_EXAMPLES": "ON",
+        "ZCS_BUILD_EXAMPLES": "ON",
         "ZN_ENABLE_OPENSSL": "ON"
       }
     },

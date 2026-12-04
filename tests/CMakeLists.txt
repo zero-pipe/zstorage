@@ -34,7 +34,7 @@ endif()
 # 端到端冒烟：起真实服务 → 推流 → FLV/HLS/WebAPI。
 # 仅在有 ffmpeg 时执行推流部分；无 ffmpeg 时该部分 SKIP（不判失败）。
 # 需要本机端口可用，故打 integration 标签：本地用 ctest -L integration 单独跑。
-if(ZN_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
+if(ZCS_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
     add_test(NAME smoke_e2e
              COMMAND ${Python3_EXECUTABLE}
                      ${PROJECT_SOURCE_DIR}/tests/smoke_e2e.py)
