@@ -107,6 +107,16 @@ int main(void)
     /* storage_server_id 属于 zstorage，不被 zms 覆盖。 */
     CHECK(strcmp(s.storage_server_id, "node-01") == 0);
 
+    /* dir 留空：默认相对 config.ini 所在目录解析。 */
+    {
+        zs_settings s2;
+        char zp2[ZS_SETTINGS_PATH_MAX];
+
+        zs_settings_default(&s2);
+        CHECK(zs_settings_resolve_zms_path(&s2, tpath("config.ini"), zp2, sizeof(zp2)) == 0);
+        CHECK(strstr(zp2, "test_zs_settings/zms_config.ini") != NULL);
+    }
+
     printf("test_zs_settings: OK\n");
     return 0;
 }

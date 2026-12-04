@@ -47,7 +47,8 @@ typedef struct zs_settings {
     char db_path[ZS_SETTINGS_PATH_MAX];
     int auto_resume;
 
-    /* [zms] zmedia-server 配置文件定位（dir 相对 config.ini 所在目录；file 可为绝对路径）。 */
+    /* [zms] zmedia-server 配置定位：dir 相对进程工作目录，留空则用 config.ini 所在目录；
+     * file 可为绝对路径。 */
     char zms_dir[ZS_SETTINGS_PATH_MAX];
     char zms_file[ZS_SETTINGS_PATH_MAX];
 

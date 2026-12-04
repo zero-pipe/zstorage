@@ -13,8 +13,8 @@
 # ═══════════════════════════════════════════════════════════════════════════
 
 [zms]
-# zmedia-server 配置文件定位。dir 相对本文件所在目录；file 也可写绝对路径。
-dir=./conf
+# zmedia-server 配置文件定位。dir 相对进程工作目录；留空=config.ini 所在目录（推荐）。
+# file 也可写绝对路径。
 file=zms_config.ini
 
 [storage]
