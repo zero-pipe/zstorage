@@ -29,10 +29,9 @@ port=8554
 #   公网调用必须设置，zstorage 上报时会带上它。
 secret=
 
-# ── [默认示例] zstorage 不使用 SRT / HLS / WebRTC，可显式关掉减少暴露 ─────────
+# ── [默认示例] zstorage 不使用 HLS / WebRTC，可显式关掉减少暴露 ─────────────
 #   若你的构建未启用这些模块，留着也无副作用。要启用/调优见 advanced 模板。
 [protocol]
-enable_srt=0
 enable_hls=0
 
 [webrtc]

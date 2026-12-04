@@ -79,7 +79,6 @@ low_latency=0
 [protocol]
 enable_rtmp=1
 enable_rtsp=1
-enable_srt=0
 enable_hls=0
 enable_audio=1
 add_mute_audio=1
